@@ -1,0 +1,34 @@
+# ──────────────────────────────────────────────────────────────
+# Lefthook — Git hooks configuration
+#
+# Hooks are activated by running `lefthook install` once after cloning.
+# See ADR-005 for rationale on choosing Lefthook over alternatives.
+#
+# Docs: https://github.com/evilmartians/lefthook
+# ──────────────────────────────────────────────────────────────
+
+# Runs on `git commit` BEFORE the commit is created.
+# Catches lint and format issues early — only checks staged .py files.
+pre-commit:
+  parallel: true   # ruff-check and ruff-format run simultaneously
+  commands:
+    ruff-check:
+      glob: "*.py"
+      run: uv run ruff check {staged_files}     # Lint staged Python files
+    ruff-format:
+      glob: "*.py"
+      run: uv run ruff format --check {staged_files}  # Verify formatting (no changes)
+
+# Runs on `git commit` AFTER the message is written.
+# Validates that the commit message follows Conventional Commits.
+commit-msg:
+  commands:
+    commitlint:
+      run: bunx commitlint --edit {1}   # {1} is the commit message file path
+
+# Runs on `git push` BEFORE data is sent to the remote.
+# Ensures the full test suite passes — prevents pushing broken code.
+pre-push:
+  commands:
+    pytest:
+      run: uv run pytest

@@ -1,0 +1,87 @@
+# ──────────────────────────────────────────────────────────────
+# RPBot — Central project configuration (PEP 621)
+#
+# This file is the single source of truth for:
+# - Project metadata and dependencies
+# - Build system configuration (hatchling)
+# - Ruff linter/formatter settings
+# - Pytest and coverage configuration
+#
+# Managed by uv. Run `uv sync --all-extras` after editing.
+# ──────────────────────────────────────────────────────────────
+
+[build-system]
+# Hatchling is a modern, standards-compliant Python build backend.
+# It reads [project] metadata and [tool.hatch] config to produce wheels.
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "rpbot"
+version = "0.1.0"
+description = "RPBot – an AI-powered roleplay companion"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+
+# Runtime dependencies — these are installed in production.
+dependencies = [
+    "fastapi>=0.115.0",          # Web framework (async, Pydantic-native, OpenAPI)
+    "uvicorn[standard]>=0.34.0", # ASGI server ([standard] adds uvloop + httptools)
+    "pydantic>=2.10.0",          # Data validation and serialization
+    "pydantic-settings>=2.7.0",  # Environment-based configuration
+    "httpx>=0.28.0",             # Async HTTP client (for LLM provider communication)
+]
+
+[project.optional-dependencies]
+# Dev dependencies — only installed with `uv sync --all-extras`.
+# Not included in production wheels.
+dev = [
+    "pytest>=8.3.0",             # Test runner
+    "pytest-asyncio>=0.25.0",    # Async test support
+    "pytest-cov>=6.0.0",         # Coverage reporting
+    "ruff>=0.9.0",               # Linter + formatter (replaces black, flake8, isort)
+]
+
+[tool.hatch.build.targets.wheel]
+# Tell hatchling where the Python package lives.
+# The source is in backend/src/rpbot/ but the wheel package is just "rpbot".
+packages = ["backend/src/rpbot"]
+
+# ──────────────────────────────────────────────────────────────
+# Ruff — linter and formatter configuration
+# Docs: https://docs.astral.sh/ruff/configuration/
+# ──────────────────────────────────────────────────────────────
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100    # Balance between readability and modern wide screens
+
+[tool.ruff.lint]
+# Rule sets enabled (see ADR-004 for rationale on each):
+# E/W = pycodestyle, F = pyflakes, I = isort, N = pep8-naming,
+# UP = pyupgrade, B = bugbear, SIM = simplify, TCH = type-checking, RUF = ruff-specific
+select = ["E", "W", "F", "I", "N", "UP", "B", "SIM", "TCH", "RUF"]
+
+[tool.ruff.format]
+quote-style = "double"    # Consistent with JSON and most Python projects
+indent-style = "space"    # Standard 4-space indentation
+
+# ──────────────────────────────────────────────────────────────
+# Pytest configuration
+# Docs: https://docs.pytest.org/en/stable/reference/customize.html
+# ──────────────────────────────────────────────────────────────
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]   # Where pytest looks for test files
+asyncio_mode = "auto"           # Auto-detect async tests (no @pytest.mark.asyncio needed)
+
+# ──────────────────────────────────────────────────────────────
+# Coverage configuration
+# Docs: https://coverage.readthedocs.io/en/latest/config.html
+# ──────────────────────────────────────────────────────────────
+
+[tool.coverage.run]
+source = ["backend/src/rpbot"]  # Only measure coverage for our code, not dependencies
+
+[tool.coverage.report]
+fail_under = 0   # No minimum threshold yet — will increase as features are added
