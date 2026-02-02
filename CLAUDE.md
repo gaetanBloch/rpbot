@@ -53,7 +53,7 @@ rpbot/
 │   │   └── api/                # Route modules (one file per domain)
 │   │       ├── __init__.py     # Package docstring, import conventions
 │   │       ├── health.py       # GET /health — service status check
-│   │       └── chat.py         # GET /v1/models + POST /v1/chat/completions
+│   │       └── chat.py         # /v1/models + /v1/chat/completions (also without /v1 prefix)
 │   └── tests/                  # Test suite (pytest)
 │       ├── __init__.py
 │       ├── conftest.py         # Fixtures: app, client, mock_llm_client, character cards
@@ -75,7 +75,9 @@ rpbot/
 │   ├── adr/                    # Architecture Decision Records (ADR-001 through ADR-011)
 │   └── prd.md                  # Product Requirements Document
 ├── revisions/                  # Chronological decision logs
-│   └── 2026-01-31.md           # Project initialization
+│   ├── 2026-01-31.md           # Project initialization
+│   ├── 2026-02-01.md           # OpenAI API, prompt pipeline, rich metadata, sampling params
+│   └── 2026-02-02.md           # Dual routes, model list fix
 ├── pyproject.toml              # All Python config: deps, ruff, pytest, coverage
 ├── uv.lock                     # Locked deps (committed — reproducible installs)
 ├── lefthook.yml                # Git hooks: pre-commit, commit-msg, pre-push
@@ -138,7 +140,7 @@ llm_client = request.app.state.llm_client
 response = await llm_client.complete(chat_request)  # returns ChatCompletionResponse
 ```
 
-The `LLMClient` (`backend/src/rpbot/llm.py`) wraps httpx to speak the OpenAI-compatible chat completions protocol (`/v1/chat/completions`). It parses upstream responses into Pydantic models (`ChatCompletionResponse`, `ChatCompletionChunk`, `ModelListResponse`), normalizing any missing fields (e.g. generating `id`, `created` when upstream omits them). It targets local servers (LM Studio, ollama, vLLM) on `localhost:1234` by default. In addition to standard OpenAI parameters, it forwards extended sampling parameters (`top_k`, `min_p`, `repeat_penalty`, `seed`, `logit_bias`) when explicitly set — these are supported by local inference servers but not by the OpenAI API.
+The `LLMClient` (`backend/src/rpbot/llm.py`) wraps httpx to speak the OpenAI-compatible chat completions protocol (`/v1/chat/completions`). It parses upstream responses into Pydantic models (`ChatCompletionResponse`, `ChatCompletionChunk`, `ModelListResponse`), normalizing any missing fields (e.g. generating `id`, `created` when upstream omits them). It targets local servers (LM Studio, ollama, vLLM) on `localhost:1234` by default. In addition to standard OpenAI parameters, it forwards extended sampling parameters (`top_k`, `min_p`, `repeat_penalty`, `seed`, `logit_bias`) when explicitly set — these are supported by local inference servers but not by the OpenAI API. The `list_models()` method handles both LM Studio's rich API response format (`"models"` key with `"key"` as identifier) and the standard OpenAI format (`"data"` key with `"id"`), normalizing both into `ModelObject` entries.
 
 ### Logging
 

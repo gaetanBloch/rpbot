@@ -1,7 +1,7 @@
 # RPBot — Product Requirements Document
 
-**Version:** 0.1.0
-**Date:** 2026-01-31
+**Version:** 0.2.0-dev
+**Date:** 2026-02-02
 **Status:** Draft
 
 ---
@@ -56,8 +56,8 @@ RPBot solves this by providing a dedicated backend that handles prompt construct
 ### 4.2 Short-Term Goals (v0.2–0.3)
 
 - [x] LLM provider integration (local OpenAI-compatible servers) via httpx
-- [x] Basic conversation endpoint (`POST /chat`)
-- [x] Streaming response support (SSE via `POST /chat/stream`)
+- [x] Basic conversation endpoint (`POST /v1/chat/completions`)
+- [x] Streaming response support (SSE via `POST /v1/chat/completions` with `stream: true`)
 - [x] Basic error handling (connection errors, timeouts → clear HTTP status codes)
 - [x] OpenAI-compatible external API (`/v1/chat/completions`, `/v1/models`)
 - [ ] Session management (in-memory, then persistent)
@@ -91,11 +91,11 @@ RPBot solves this by providing a dedicated backend that handles prompt construct
 | Feature | Description | Priority |
 |---------|-------------|----------|
 | Health endpoint | `GET /health` returns service status | P0 (done) |
-| Chat endpoint | `POST /chat` sends user message, returns LLM response | P0 (done) |
-| Chat streaming | `POST /chat/stream` streams response via SSE | P1 (done) |
+| Chat endpoint | `POST /v1/chat/completions` sends messages, returns LLM response | P0 (done) |
+| Chat streaming | `POST /v1/chat/completions` with `stream: true` streams response via SSE | P1 (done) |
 | LLM abstraction | Provider-agnostic interface for local OpenAI-compatible models | P0 (done) |
-| Model discovery | `GET /v1/models` lists available models (live fetch) | P1 (done) |
-| OpenAI-compatible API | `/v1/chat/completions` + `/v1/models` — standard OpenAI format | P0 (done) |
+| Model discovery | `GET /v1/models` (also `/models`) lists available models (live fetch, LM Studio rich metadata normalized) | P1 (done) |
+| OpenAI-compatible API | `/v1/chat/completions` + `/v1/models` (also without `/v1` prefix) — standard OpenAI format | P0 (done) |
 | Session management | Track conversation context per session | P0 |
 | Character definitions | YAML/JSON-based character persona configs | P1 |
 | Streaming responses | SSE for token-by-token output | P1 (done) |
@@ -168,7 +168,7 @@ RPBot solves this by providing a dedicated backend that handles prompt construct
 | Lint compliance | 0 errors | Ruff in CI |
 | API response overhead | <50ms (excl. LLM) | Benchmarking |
 | Setup time | <5 min from clone | Manual testing |
-| Supported LLM providers | ≥2 (OpenAI + Anthropic) | Feature checklist |
+| Supported LLM providers | Local only (LM Studio, ollama, vLLM) | Feature checklist |
 
 ## 9. Out of Scope (for now)
 

@@ -6,7 +6,9 @@ contacts the internet.
 
 Upstream responses are parsed into Pydantic models and normalized so the
 external API always returns a deterministic, spec-compliant shape — even if
-the upstream server omits fields like ``id`` or ``created``.
+the upstream server omits fields like ``id`` or ``created``.  Model listing
+handles both LM Studio's rich API format (``"models"`` key, ``"key"`` as
+identifier) and the standard OpenAI format (``"data"`` key, ``"id"``).
 """
 
 import json
@@ -112,6 +114,13 @@ class LLMClient:
         back to ``/v1/models`` (standard OpenAI).  Returns a normalized
         ``ModelListResponse`` — each upstream entry is parsed into a
         ``ModelObject`` with defaults for missing fields.
+
+        Handles two response formats:
+
+        - **LM Studio rich** (``/api/v1/models``): ``{"models": [...]}`` with
+          ``"key"`` as the model identifier — normalized to ``"id"``.
+        - **Standard OpenAI** (``/v1/models``): ``{"data": [...]}`` with
+          ``"id"`` as the model identifier.
         """
         logger.debug("Fetching model list from LLM server")
         try:

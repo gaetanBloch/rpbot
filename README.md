@@ -23,7 +23,7 @@ A backend service that orchestrates conversations with local LLMs ONLY, to deliv
 
 RPBot is a FastAPI-based backend service designed to sit between client applications (TUI, web, desktop) and LLM providers. It manages conversation context, applies roleplay-specific prompt engineering, and exposes a clean REST API for multiple frontend clients.
 
-**Current status:** v0.2.0-dev — health endpoint + OpenAI-compatible chat API (`POST /v1/chat/completions`, `GET /v1/models`) with local LLM integration. System prompt construction pipeline with SillyTavern-compatible character card support. SillyTavern, Open WebUI, and any OpenAI-compatible client can connect directly. Session management and client implementations are planned.
+**Current status:** v0.2.0-dev — health endpoint + OpenAI-compatible chat API (`POST /v1/chat/completions`, `GET /v1/models`, also served without `/v1` prefix) with local LLM integration. Extended sampling parameters (`top_k`, `min_p`, `repeat_penalty`, `seed`, `logit_bias`) forwarded to local inference servers. System prompt construction pipeline with SillyTavern-compatible character card support. SillyTavern, Open WebUI, and any OpenAI-compatible client can connect directly. Session management and client implementations are planned.
 
 ### Key Design Goals
 
@@ -149,7 +149,7 @@ rpbot/
 │   │   └── api/                # API route modules (one file per domain)
 │   │       ├── __init__.py
 │   │       ├── health.py       # GET /health endpoint
-│   │       └── chat.py         # GET /v1/models + POST /v1/chat/completions
+│   │       └── chat.py         # /v1/models + /v1/chat/completions (also without /v1 prefix)
 │   └── tests/                  # Test suite
 │       ├── __init__.py
 │       ├── conftest.py         # Shared fixtures (app, client, mock_llm_client)
@@ -167,7 +167,9 @@ rpbot/
 │   ├── adr/                    # Architecture Decision Records
 │   └── prd.md                  # Product Requirements Document
 ├── revisions/                  # Chronological decision/change logs
-│   └── 2026-01-31.md           # Project initialization log
+│   ├── 2026-01-31.md           # Project initialization log
+│   ├── 2026-02-01.md           # OpenAI API, prompt pipeline, rich metadata, sampling params
+│   └── 2026-02-02.md           # Dual routes, model list fix
 ├── pyproject.toml              # PEP 621 project config (deps, ruff, pytest)
 ├── uv.lock                     # Locked dependency versions (committed)
 ├── lefthook.yml                # Git hooks configuration
