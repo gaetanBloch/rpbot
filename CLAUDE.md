@@ -12,7 +12,7 @@ This is a local only (for high performance machines) project, so it cannot have 
 
 RPBot is an AI-powered roleplay companion. The backend is a Python 3.12 FastAPI service that orchestrates conversations between client applications and Local LLMs (local models) via httpx.
 
-**Current state:** v0.2.0-dev — health endpoint + OpenAI-compatible chat API (`POST /v1/chat/completions` with streaming support, `GET /v1/models` with live fetching) via async httpx client. Upstream responses are normalized into spec-compliant Pydantic models. Extended sampling parameters (`top_k`, `min_p`, `repeat_penalty`, `seed`, `logit_bias`) forwarded to local inference servers. Dual-file logging system (system + user logs) with rotation and gzip compression. System prompt construction pipeline with SillyTavern-compatible character card support (V1/V2/V3), macro resolution (`{{char}}`, `{{user}}`, etc.), world info/lorebook scanning, and composable prompt assembly. RPBot-specific extensions (`character_card`, `user_name`) are optional extra fields on the standard OpenAI request schema.
+**Current state:** v0.2.0-dev — health endpoint + OpenAI-compatible chat API (`POST /v1/chat/completions` with streaming support, `GET /v1/models` with live fetching) via async httpx client. Upstream responses are normalized into spec-compliant Pydantic models. Extended sampling parameters (`top_k`, `min_p`, `repeat_penalty`, `seed`, `logit_bias`) forwarded to local inference servers. Dual-file logging system (system + user logs) with rotation and gzip compression. System prompt construction pipeline with SillyTavern-compatible character card support (V1/V2/V3), macro resolution (`{{char}}`, `{{user}}`, etc.), world info/lorebook scanning, and composable prompt assembly. File-based character store with SillyTavern-native PNG/JSON format support, including character discovery (`GET /characters`), retrieval, and upload endpoints. Deterministic UUID identification for characters via `uuid5` — exposed in all character responses and used by the dedicated character chat endpoint (`POST /v1/characters/{uuid}/chat/completions`). Standalone lorebook/world info store (`LoreStore`) with SillyTavern-native JSON format, 3-scope lore binding (global, character-bound, per-request), and CRUD API endpoints. In-memory session management (`SessionManager`) with deterministic session IDs, conversation history tracking, optional TTL-based expiry with background cleanup, and session API. RPBot-specific extensions (`character_id`, `character_card`, `user_name`, `session_id`, `reset_session`, `lore_ids`) are optional extra fields on the standard OpenAI request schema. Non-streaming responses include an `rpbot` extension object with `session_id`. Vanilla web UI served at `/ui` via FastAPI StaticFiles — pure HTML/JS/CSS, no build step, dark-themed SillyTavern-inspired chat interface with character selection, streaming responses, session management, and settings panel. CORS middleware enabled for local development.
 
 ## Tech Stack (with versions)
 
@@ -39,10 +39,14 @@ rpbot/
 ├── backend/
 │   ├── src/rpbot/              # Application source package
 │   │   ├── __init__.py         # Package root — defines __version__
-│   │   ├── app.py              # App factory: create_app() -> FastAPI + lifespan
+│   │   ├── app.py              # App factory: create_app() -> FastAPI + lifespan + CORS + /ui static mount
 │   │   ├── config.py           # Settings(BaseSettings) with RPBOT_ prefix
 │   │   ├── models.py           # OpenAI-compatible request/response schemas
 │   │   ├── llm.py              # Async LLM client (httpx → local OpenAI-compat API)
+│   │   ├── cardparser.py       # PNG tEXt chunk + JSON character card parser (stdlib only)
+│   │   ├── characters.py       # CharacterStore — file-based character management
+│   │   ├── lore.py             # LoreStore — file-based lorebook management (ST format)
+│   │   ├── sessions.py         # SessionManager — in-memory conversation sessions
 │   │   ├── logging.py          # Dual-file logging setup (system + user logs)
 │   │   ├── prompt/             # System prompt construction pipeline
 │   │   │   ├── __init__.py     # Public API: build_prompt()
@@ -53,7 +57,11 @@ rpbot/
 │   │   └── api/                # Route modules (one file per domain)
 │   │       ├── __init__.py     # Package docstring, import conventions
 │   │       ├── health.py       # GET /health — service status check
-│   │       └── chat.py         # /v1/models + /v1/chat/completions (also without /v1 prefix)
+│   │       ├── chat.py         # /v1/models + /v1/chat/completions (also without /v1 prefix)
+│   │       ├── characters.py   # GET /characters, GET /characters/{id}, POST /characters/upload
+│   │       ├── character_chat.py # POST /v1/characters/{uuid}/chat/completions
+│   │       ├── lore.py         # GET/POST/PUT/DELETE /lore — lorebook CRUD
+│   │       └── sessions.py     # GET/DELETE /v1/sessions — session management
 │   └── tests/                  # Test suite (pytest)
 │       ├── __init__.py
 │       ├── conftest.py         # Fixtures: app, client, mock_llm_client, character cards
@@ -66,10 +74,19 @@ rpbot/
 │       ├── test_prompt_macros.py       # Macro resolution tests
 │       ├── test_prompt_worldinfo.py    # World info scanning tests
 │       ├── test_prompt_assembler.py    # Prompt layer ordering tests
-│       └── test_prompt_integration.py  # Full pipeline integration tests
-├── clients/                    # Frontend clients (planned, not yet implemented)
+│       ├── test_prompt_integration.py  # Full pipeline integration tests
+│       ├── test_cardparser.py          # PNG/JSON character card parser tests
+│       ├── test_characters.py          # Character store + API endpoint tests
+│       ├── test_character_chat.py      # UUID-based character chat endpoint tests
+│       ├── test_lore.py               # Lorebook store + API + converter tests
+│       └── test_sessions.py           # Session manager + API + chat integration tests
+├── clients/                    # Frontend clients
 │   ├── tui/.gitkeep
-│   ├── web/.gitkeep
+│   ├── web/
+│   │   └── vanilla/            # Pure HTML/JS/CSS chat UI (no build step)
+│   │       ├── index.html      # Single-page layout (sidebar + chat + status bar)
+│   │       ├── style.css       # Dark theme with CSS variables
+│   │       └── app.js          # All client logic (state, API, streaming, UI)
 │   └── desktop/.gitkeep
 ├── docs/
 │   ├── adr/                    # Architecture Decision Records (ADR-001 through ADR-011)
@@ -77,7 +94,7 @@ rpbot/
 ├── revisions/                  # Chronological decision logs
 │   ├── 2026-01-31.md           # Project initialization
 │   ├── 2026-02-01.md           # OpenAI API, prompt pipeline, rich metadata, sampling params
-│   └── 2026-02-02.md           # Dual routes, model list fix
+│   └── 2026-02-02.md           # Dual routes, model list fix, character store
 ├── pyproject.toml              # All Python config: deps, ruff, pytest, coverage
 ├── uv.lock                     # Locked deps (committed — reproducible installs)
 ├── lefthook.yml                # Git hooks: pre-commit, commit-msg, pre-push
@@ -124,13 +141,13 @@ from rpbot.config import Settings
 settings = Settings()  # Reads RPBOT_DEBUG, RPBOT_HOST, RPBOT_PORT, RPBOT_LLM_* from env
 ```
 
-### Lifespan & LLM Client
+### Lifespan & App State
 
-The app uses FastAPI's `lifespan` context manager (in `app.py`) to manage the `LLMClient` lifecycle:
+The app uses FastAPI's `lifespan` context manager (in `app.py`) to manage shared resources:
 
-- **Startup:** Creates `LLMClient` (httpx async client) and stores it on `app.state`
-- **Shutdown:** Closes the httpx client cleanly
-- **Access in routes:** Via `request.app.state.llm_client`
+- **Startup:** Creates `LLMClient` (httpx async client), `CharacterStore` (file-based), `LoreStore` (file-based), and `SessionManager` (in-memory). All stored on `app.state`. Settings object stored as `app.state._settings`.
+- **Shutdown:** Stops the session cleanup loop, closes the httpx client cleanly.
+- **Access in routes:** Via `request.app.state.llm_client`, `request.app.state.character_store`, `request.app.state.lore_store`, `request.app.state.session_manager`, `request.app.state._settings`
 
 Models are fetched live on each `GET /v1/models` request — no startup caching.
 
@@ -141,6 +158,91 @@ response = await llm_client.complete(chat_request)  # returns ChatCompletionResp
 ```
 
 The `LLMClient` (`backend/src/rpbot/llm.py`) wraps httpx to speak the OpenAI-compatible chat completions protocol (`/v1/chat/completions`). It parses upstream responses into Pydantic models (`ChatCompletionResponse`, `ChatCompletionChunk`, `ModelListResponse`), normalizing any missing fields (e.g. generating `id`, `created` when upstream omits them). It targets local servers (LM Studio, ollama, vLLM) on `localhost:1234` by default. In addition to standard OpenAI parameters, it forwards extended sampling parameters (`top_k`, `min_p`, `repeat_penalty`, `seed`, `logit_bias`) when explicitly set — these are supported by local inference servers but not by the OpenAI API. The `list_models()` method handles both LM Studio's rich API response format (`"models"` key with `"key"` as identifier) and the standard OpenAI format (`"data"` key with `"id"`), normalizing both into `ModelObject` entries.
+
+### Character Store
+
+The `CharacterStore` (`backend/src/rpbot/characters.py`) manages character card files on disk. It supports SillyTavern-native formats:
+
+- **PNG files** — character card JSON embedded in a `tEXt` chunk (`chara` for V2, `ccv3` for V3), with the avatar image in the PNG itself. Parsed by `cardparser.py` using stdlib only (no Pillow).
+- **JSON files** — standalone SillyTavern character card files.
+
+The store scans `RPBOT_CHARACTERS_DIR` (default `~/rpbot/characters`) and uses mtime-based caching to avoid unnecessary re-scans. Characters are identified by filename stem (e.g. `luna.png` → ID `luna`). PNG takes precedence over JSON on ID collision.
+
+Each character also has a deterministic UUID generated via `uuid5(namespace, character_id)`. The same character ID always produces the same UUID across restarts — no persistence needed. UUID maps are rebuilt on every directory scan. UUIDs are exposed in all character API responses (`CharacterSummary.uuid`, `CharacterDetail.uuid`).
+
+```python
+# In route handlers — access the character store from app state
+character_store = request.app.state.character_store
+detail = character_store.get_character("luna")  # returns CharacterDetail (includes uuid)
+card = character_store.get_card("luna")         # returns CharacterCard (for prompt pipeline)
+
+# UUID resolution
+character_id = character_store.resolve_uuid(uuid_str)  # UUID → character_id
+uuid_str = character_store.get_uuid("luna")             # character_id → UUID
+```
+
+The generic chat endpoint resolves `character_id` to a full character card before running the prompt pipeline. `character_id` and `character_card` are mutually exclusive (422 if both set). The dedicated character chat endpoint (`POST /v1/characters/{uuid}/chat/completions`) uses the UUID path parameter directly — body-level `character_id`/`character_card` are ignored.
+
+### Lore Store
+
+The `LoreStore` (`backend/src/rpbot/lore.py`) manages standalone lorebook files on disk, following the same patterns as `CharacterStore` (file-based, mtime cache, deterministic UUIDs). Lorebook files use SillyTavern's native world info JSON format.
+
+The `LoreEntry` model matches ST's schema exactly (camelCase fields via Pydantic aliases). A converter function `lore_entry_to_world_info()` bridges ST format into the prompt pipeline's `WorldInfoEntry` model.
+
+**Lore binding (3 scopes, deduplicated):**
+
+1. **Global lore** — `RPBOT_GLOBAL_LORE` setting (comma-separated lore IDs). Always active.
+2. **Character-bound lore** — Character card's `data.extensions.world` + `data.extensions.extra_lore`. Auto-loaded.
+3. **Per-request lore** — `lore_ids: ["eldoria", "magic-system"]` in the chat request body.
+
+```python
+# In route handlers — access the lore store from app state
+lore_store = request.app.state.lore_store
+entries = lore_store.get_world_info_entries("eldoria")  # list[WorldInfoEntry]
+```
+
+The `build_prompt()` function accepts an optional `extra_entries` parameter. Extra entries are merged with the character book entries before `WorldInfoScanner` runs — no changes to scanner internals.
+
+### Session Manager
+
+The `SessionManager` (`backend/src/rpbot/sessions.py`) provides in-memory conversation history tracking. Sessions are stored as Python dicts on the heap — no persistence, no external services.
+
+**Session identity:**
+- Default: `uuid5(SESSION_NAMESPACE, f"{char_uuid}:{user_name}")` — same char+user always resumes the same session
+- Override: client passes explicit `session_id` in request body
+
+**Session lifecycle:**
+- Auto-created on first character chat request
+- Messages cleared on `reset_session: true` or `DELETE /v1/sessions/{id}`
+- Optional TTL expiry via `RPBOT_SESSION_TTL` (0 = infinite, default)
+- Background cleanup task runs every `RPBOT_SESSION_CLEANUP_INTERVAL` seconds when TTL > 0
+
+```python
+# In route handlers — access the session manager from app state
+session_manager = request.app.state.session_manager
+session = session_manager.get_or_create(
+    character_uuid=char_uuid, character_id="luna", user_name="User"
+)
+```
+
+The character chat endpoint integrates sessions: prepends history before the prompt pipeline, appends new user+assistant messages after LLM response, and returns `session_id` in an `rpbot` extension object on the response.
+
+### Web UI
+
+A vanilla (no-framework, no-build-step) web chat interface lives in `clients/web/vanilla/`. It is served by FastAPI's `StaticFiles` mount at `/ui`, accessible at `http://localhost:8888/ui`.
+
+**Architecture:**
+- **`index.html`** — semantic HTML5 single page with sidebar (characters, sessions, settings), chat area, and status bar
+- **`style.css`** — dark theme using CSS variables, responsive sidebar, chat bubbles with RP-style `*italics*` support
+- **`app.js`** — all client logic in a single file: state management, fetch-based API layer, SSE streaming via `ReadableStream`, UI rendering
+
+**Key patterns:**
+- Streaming uses `fetch()` + `response.body.getReader()` (not `EventSource`) because POST body is needed
+- Session auto-resume: selecting a character checks for an existing session matching the character UUID + user name
+- Only the latest user message is sent to the server — session history is managed server-side by `SessionManager`
+- Markdown-lite: only `*italic*` and `**bold**` parsed for RP action text, not full markdown
+
+**CORS middleware** is added in `create_app()` with `allow_origins=["*"]` — safe for a local-only project.
 
 ### Logging
 
@@ -161,8 +263,8 @@ Logging is initialized at the start of `lifespan()` via `setup_logging(settings)
 
 Request/response schemas live in `backend/src/rpbot/models.py` — separate from route handlers and the LLM client. These are OpenAI-spec-compliant models that serve as the normalization layer. The LLM client parses upstream responses into these models, filling defaults for any missing fields. Key models:
 
-- `ChatRequest` — OpenAI-standard fields + extended sampling params (`top_k`, `min_p`, `repeat_penalty`, `seed`, `logit_bias`) + RPBot extensions (`character_card`, `user_name` with `exclude=True`)
-- `ChatCompletionResponse` — `id`, `object`, `created`, `model`, `choices`, `usage`
+- `ChatRequest` — OpenAI-standard fields + extended sampling params (`top_k`, `min_p`, `repeat_penalty`, `seed`, `logit_bias`) + RPBot extensions (`character_id`, `character_card`, `user_name`, `session_id`, `reset_session`, `lore_ids` — all `exclude=True`)
+- `ChatCompletionResponse` — `id`, `object`, `created`, `model`, `choices`, `usage`, `rpbot` (optional `RpbotExtensions` with `session_id`)
 - `ChatCompletionChunk` — streaming SSE chunk with `choices[].delta`
 - `ModelListResponse` / `ModelObject` — `GET /v1/models` response with extended metadata (architecture, quantization, capabilities, loaded instances, etc.). All models use `extra="allow"` so unknown upstream fields pass through
 
@@ -202,16 +304,15 @@ ChatRequest (messages + character_card)
 
 **Usage in endpoints:**
 
+The chat endpoint resolves characters from either `character_id` (server-side file lookup via `CharacterStore`) or `character_card` (inline dict). Both paths feed into the same prompt pipeline:
+
 ```python
 from rpbot.prompt import build_prompt
-from rpbot.prompt.models import CharacterCard
-
-if chat_request.character_card:
-    card = CharacterCard.model_validate(chat_request.character_card)
-    chat_request = build_prompt(chat_request, card, user_name=chat_request.user_name)
+card = character_store.get_card("luna")  # or CharacterCard.model_validate(inline_dict)
+chat_request = build_prompt(chat_request, card, user_name=chat_request.user_name, extra_entries=lore_entries)
 ```
 
-The `character_card` and `user_name` fields on `ChatRequest` are marked `exclude=True` so they never appear in the payload sent to the LLM.
+The `character_id`, `character_card`, `user_name`, `session_id`, `reset_session`, and `lore_ids` fields on `ChatRequest` are marked `exclude=True` so they never appear in the payload sent to the LLM.
 
 ## Key Commands
 

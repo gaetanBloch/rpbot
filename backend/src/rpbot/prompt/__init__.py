@@ -13,7 +13,7 @@ Public API::
 
 from rpbot.models import ChatRequest
 from rpbot.prompt.assembler import PromptAssembler
-from rpbot.prompt.models import CharacterCard
+from rpbot.prompt.models import CharacterBook, CharacterCard, WorldInfoEntry
 from rpbot.prompt.worldinfo import WorldInfoScanner
 
 __all__ = ["build_prompt"]
@@ -24,6 +24,7 @@ def build_prompt(
     character_card: CharacterCard,
     user_name: str = "User",
     default_system_prompt: str = "",
+    extra_entries: list[WorldInfoEntry] | None = None,
 ) -> ChatRequest:
     """Transform a chat request by injecting character card context.
 
@@ -35,6 +36,8 @@ def build_prompt(
         character_card: The character card to build the prompt from.
         user_name: Display name for the user (used in macro resolution).
         default_system_prompt: Fallback system prompt (``{{original}}``).
+        extra_entries: Additional world info entries from standalone lorebooks.
+            Merged with the character book entries before scanning.
 
     Returns:
         A new :class:`ChatRequest` with the messages list replaced by the
@@ -42,8 +45,21 @@ def build_prompt(
     """
     card_v2 = character_card.as_v2()
 
+    # Merge extra entries with character book entries
+    book = card_v2.character_book
+    if extra_entries:
+        existing = book.entries if book else []
+        merged = list(existing) + list(extra_entries)
+        book = CharacterBook(
+            name=book.name if book else "",
+            scan_depth=book.scan_depth if book else 2,
+            token_budget=book.token_budget if book else 2048,
+            recursive_scanning=book.recursive_scanning if book else False,
+            entries=merged,
+        )
+
     # Scan world info
-    scanner = WorldInfoScanner(card_v2.character_book)
+    scanner = WorldInfoScanner(book)
     message_texts = [msg.content for msg in request.messages]
     before, after = scanner.scan(message_texts)
 

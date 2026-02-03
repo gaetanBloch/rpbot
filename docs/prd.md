@@ -60,8 +60,8 @@ RPBot solves this by providing a dedicated backend that handles prompt construct
 - [x] Streaming response support (SSE via `POST /v1/chat/completions` with `stream: true`)
 - [x] Basic error handling (connection errors, timeouts → clear HTTP status codes)
 - [x] OpenAI-compatible external API (`/v1/chat/completions`, `/v1/models`)
-- [ ] Session management (in-memory, then persistent)
-- [ ] Character/persona definition system
+- [x] Session management (in-memory, then persistent)
+- [x] Character/persona definition system
 - [x] System prompt construction pipeline
 - [ ] Rate limiting
 
@@ -70,7 +70,7 @@ RPBot solves this by providing a dedicated backend that handles prompt construct
 - [ ] Database integration (conversation history persistence)
 - [ ] Authentication and user management
 - [ ] TUI client (terminal-based interface)
-- [ ] Web client (browser-based interface)
+- [x] Web client (browser-based interface) — vanilla HTML/JS/CSS at `/ui`
 - [ ] Character memory and context window management
 - [ ] Multiple LLM backend support (provider abstraction layer)
 - [ ] Docker containerization and deployment guide
@@ -96,8 +96,9 @@ RPBot solves this by providing a dedicated backend that handles prompt construct
 | LLM abstraction | Provider-agnostic interface for local OpenAI-compatible models | P0 (done) |
 | Model discovery | `GET /v1/models` (also `/models`) lists available models (live fetch, LM Studio rich metadata normalized) | P1 (done) |
 | OpenAI-compatible API | `/v1/chat/completions` + `/v1/models` (also without `/v1` prefix) — standard OpenAI format | P0 (done) |
-| Session management | Track conversation context per session | P0 |
-| Character definitions | YAML/JSON-based character persona configs | P1 |
+| Session management | In-memory conversation history per character+user pair with optional TTL, cleanup | P0 (done) |
+| Standalone lorebooks | File-based world info store with SillyTavern format, 3-scope binding (global, character, request) | P1 (done) |
+| Character definitions | File-based character store with SillyTavern PNG/JSON format, discovery/upload API | P1 (done) |
 | Streaming responses | SSE for token-by-token output | P1 (done) |
 | Conversation history | Persist and retrieve past conversations | P1 |
 | Authentication | API key or JWT-based access control | P2 |

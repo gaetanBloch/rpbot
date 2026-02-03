@@ -23,7 +23,7 @@ A backend service that orchestrates conversations with local LLMs ONLY, to deliv
 
 RPBot is a FastAPI-based backend service designed to sit between client applications (TUI, web, desktop) and LLM providers. It manages conversation context, applies roleplay-specific prompt engineering, and exposes a clean REST API for multiple frontend clients.
 
-**Current status:** v0.2.0-dev — health endpoint + OpenAI-compatible chat API (`POST /v1/chat/completions`, `GET /v1/models`, also served without `/v1` prefix) with local LLM integration. Extended sampling parameters (`top_k`, `min_p`, `repeat_penalty`, `seed`, `logit_bias`) forwarded to local inference servers. System prompt construction pipeline with SillyTavern-compatible character card support. SillyTavern, Open WebUI, and any OpenAI-compatible client can connect directly. Session management and client implementations are planned.
+**Current status:** v0.2.0-dev — health endpoint + OpenAI-compatible chat API (`POST /v1/chat/completions`, `GET /v1/models`, also served without `/v1` prefix) with local LLM integration. Extended sampling parameters (`top_k`, `min_p`, `repeat_penalty`, `seed`, `logit_bias`) forwarded to local inference servers. System prompt construction pipeline with SillyTavern-compatible character card support. File-based character store with native SillyTavern PNG/JSON format support — character discovery, retrieval, and upload endpoints (`GET /characters`, `POST /characters/upload`). Deterministic UUID identification for characters, with a dedicated character chat endpoint (`POST /v1/characters/{uuid}/chat/completions`). Standalone lorebook/world info store with SillyTavern-native format, 3-scope lore binding (global, character-bound, per-request), and CRUD endpoints. In-memory session management with deterministic session IDs, conversation history tracking, optional TTL-based expiry, and session API. Built-in vanilla web UI at `/ui` — dark-themed chat interface with character selection, streaming responses, and session management. SillyTavern, Open WebUI, and any OpenAI-compatible client can connect directly.
 
 ### Key Design Goals
 
@@ -126,6 +126,8 @@ curl http://127.0.0.1:8888/health
 # {"status":"ok"}
 ```
 
+The built-in web UI is available at `http://127.0.0.1:8888/ui` — a dark-themed chat interface with character selection, streaming responses, session management, and settings.
+
 Interactive API documentation is available at `http://127.0.0.1:8888/docs` (Swagger UI) and `http://127.0.0.1:8888/redoc` (ReDoc).
 
 ## Project Structure
@@ -139,6 +141,10 @@ rpbot/
 │   │   ├── config.py           # Pydantic Settings (env-based config)
 │   │   ├── models.py           # OpenAI-compatible request/response schemas
 │   │   ├── llm.py              # Async LLM client (httpx → local OpenAI-compat API)
+│   │   ├── cardparser.py       # PNG tEXt chunk + JSON character card parser
+│   │   ├── characters.py       # CharacterStore — file-based character management
+│   │   ├── lore.py             # LoreStore — file-based lorebook management (ST format)
+│   │   ├── sessions.py         # SessionManager — in-memory conversation sessions
 │   │   ├── logging.py          # Dual-file logging setup (system + user logs)
 │   │   ├── prompt/             # System prompt construction pipeline
 │   │   │   ├── __init__.py     # Public API: build_prompt()
@@ -149,7 +155,11 @@ rpbot/
 │   │   └── api/                # API route modules (one file per domain)
 │   │       ├── __init__.py
 │   │       ├── health.py       # GET /health endpoint
-│   │       └── chat.py         # /v1/models + /v1/chat/completions (also without /v1 prefix)
+│   │       ├── chat.py         # /v1/models + /v1/chat/completions (also without /v1 prefix)
+│   │       ├── characters.py   # GET /characters, GET /characters/{id}, POST /characters/upload
+│   │       ├── character_chat.py # POST /v1/characters/{uuid}/chat/completions
+│   │       ├── lore.py         # GET/POST/PUT/DELETE /lore endpoints
+│   │       └── sessions.py     # GET/DELETE /v1/sessions endpoints
 │   └── tests/                  # Test suite
 │       ├── __init__.py
 │       ├── conftest.py         # Shared fixtures (app, client, mock_llm_client)
@@ -159,17 +169,26 @@ rpbot/
 │       ├── test_config.py      # Configuration tests
 │       ├── test_logging.py     # Logging system tests
 │       ├── test_prompt_*.py    # Prompt pipeline tests (models, macros, worldinfo, assembler, integration)
-├── clients/                    # Frontend clients (planned)
-│   ├── tui/                    # Terminal UI
-│   ├── web/                    # Web client
-│   └── desktop/                # Desktop application
+│       ├── test_cardparser.py  # PNG/JSON character card parser tests
+│       ├── test_characters.py  # Character store + API endpoint tests
+│       ├── test_character_chat.py # UUID-based character chat tests
+│       ├── test_lore.py        # Lorebook store + API + converter tests
+│       └── test_sessions.py    # Session manager + API + chat integration tests
+├── clients/                    # Frontend clients
+│   ├── tui/                    # Terminal UI (planned)
+│   ├── web/
+│   │   └── vanilla/            # Built-in web UI (pure HTML/JS/CSS, no build step)
+│   │       ├── index.html      # Single-page layout
+│   │       ├── style.css       # Dark theme styling
+│   │       └── app.js          # All client logic
+│   └── desktop/                # Desktop application (planned)
 ├── docs/                       # Project documentation
 │   ├── adr/                    # Architecture Decision Records
 │   └── prd.md                  # Product Requirements Document
 ├── revisions/                  # Chronological decision/change logs
 │   ├── 2026-01-31.md           # Project initialization log
 │   ├── 2026-02-01.md           # OpenAI API, prompt pipeline, rich metadata, sampling params
-│   └── 2026-02-02.md           # Dual routes, model list fix
+│   └── 2026-02-02.md           # Dual routes, model list fix, character store
 ├── pyproject.toml              # PEP 621 project config (deps, ruff, pytest)
 ├── uv.lock                     # Locked dependency versions (committed)
 ├── lefthook.yml                # Git hooks configuration
@@ -308,6 +327,136 @@ Returns the full upstream model list with all available metadata. The response i
 | `502` | Cannot connect to LLM server |
 | `504` | LLM server timed out |
 
+### `GET /characters`
+
+List all available characters from the characters directory. Each character includes a deterministic `uuid` (generated via `uuid5`).
+
+**Response:**
+
+```json
+[
+  {
+    "id": "luna_nightwhisper",
+    "uuid": "a1b2c3d4-e5f6-5789-abcd-ef0123456789",
+    "name": "Luna Nightwhisper",
+    "filename": "luna_nightwhisper.png",
+    "file_format": "png",
+    "tags": ["fantasy", "elf"],
+    "creator": "rpbot-user"
+  }
+]
+```
+
+### `GET /characters/{character_id}`
+
+Fetch a specific character's full card data. The `character_id` is the filename stem (e.g. `luna_nightwhisper.png` → `luna_nightwhisper`). Response includes the character's `uuid`.
+
+**Response:** Full character card data including spec version and all SillyTavern V2/V3 fields.
+
+### `POST /characters/upload`
+
+Upload a character card file (PNG or JSON). The file is validated before saving.
+
+- **PNG files**: Must contain a `tEXt` chunk with embedded character card JSON (`chara` for V2, `ccv3` for V3)
+- **JSON files**: Must contain a valid SillyTavern character card object
+
+**Request:** Multipart file upload with the `file` field.
+
+**Status codes:**
+
+| Code | Meaning |
+|------|---------|
+| `201` | Character saved successfully |
+| `422` | Invalid file (not a valid character card, unsupported format) |
+
+### `POST /v1/characters/{uuid}/chat/completions`
+
+Send messages to the LLM with a character identified by UUID. The `uuid` path parameter is a deterministic UUID from `GET /characters`. The character's card is resolved server-side and injected via the prompt pipeline.
+
+Body-level `character_id` and `character_card` fields are ignored — the path UUID is authoritative.
+
+**Request body:** Same as `POST /v1/chat/completions` (messages, temperature, stream, etc.).
+
+**Status codes:**
+
+| Code | Meaning |
+|------|---------|
+| `200` | Successful response from LLM |
+| `404` | Character UUID not found |
+| `422` | Unparseable character card or validation error |
+| `502` | Cannot connect to LLM server |
+| `504` | LLM server timed out |
+
+### `GET /lore`
+
+List all available lorebooks from the lore directory.
+
+**Response:**
+
+```json
+[
+  {
+    "id": "eldoria",
+    "uuid": "b1c2d3e4-f5a6-5789-bcde-f01234567890",
+    "name": "eldoria",
+    "entry_count": 12
+  }
+]
+```
+
+### `GET /lore/{lore_id}`
+
+Fetch a specific lorebook with all entries. The `lore_id` is the filename stem.
+
+### `POST /lore/upload`
+
+Upload a lorebook JSON file in SillyTavern's native world info format.
+
+**Request:** Multipart file upload with the `file` field.
+
+**Status codes:**
+
+| Code | Meaning |
+|------|---------|
+| `201` | Lorebook saved successfully |
+| `422` | Invalid file (not a valid lorebook JSON) |
+
+### `PUT /lore/{lore_id}`
+
+Replace a lorebook's content with new JSON.
+
+### `DELETE /lore/{lore_id}`
+
+Delete a lorebook file from disk.
+
+### `GET /v1/sessions`
+
+List all active sessions. Optional `?character_uuid=` query parameter to filter.
+
+**Response:**
+
+```json
+[
+  {
+    "id": "d4e5f6a7-b8c9-5012-def0-123456789abc",
+    "character_id": "luna",
+    "character_uuid": "a1b2c3d4-e5f6-5789-abcd-ef0123456789",
+    "user_name": "User",
+    "message_count": 10,
+    "created_at": 1706832000.0,
+    "last_active": 1706832300.0
+  }
+]
+```
+
+### `GET /v1/sessions/{session_id}`
+
+Get full session details including the complete message history.
+
+### `DELETE /v1/sessions/{session_id}`
+
+Delete a session and its conversation history.
+
 ### `POST /v1/chat/completions` (also `POST /chat/completions`)
 
 Send messages to the local LLM and get a chat completion. Supports both streaming and non-streaming responses via the `stream` field. Available at both `/v1/chat/completions` and `/chat/completions` for compatibility with all OpenAI-compatible clients.
@@ -338,7 +487,7 @@ Send messages to the local LLM and get a chat completion. Supports both streamin
 }
 ```
 
-The `character_card` and `user_name` fields are RPBot extensions (optional). When provided, the prompt pipeline assembles a system prompt from the character card data with SillyTavern-compatible macro resolution. These fields are not sent to the LLM. Additional optional fields: `top_p`, `frequency_penalty`, `presence_penalty`, `stop`, `n`, `top_k`, `min_p`, `repeat_penalty`, `seed`, `logit_bias`. The extended sampling parameters (`top_k`, `min_p`, `repeat_penalty`, `seed`, `logit_bias`) are supported by local inference servers (LM Studio, ollama, vLLM) and are forwarded as-is when set.
+The `character_id`, `character_card`, and `user_name` fields are RPBot extensions (optional). Use `character_id` to load a server-side character by filename stem (e.g. `"character_id": "luna_nightwhisper"`), or `character_card` to pass an inline card dict. These are mutually exclusive (422 if both set). When provided, the prompt pipeline assembles a system prompt from the character card data with SillyTavern-compatible macro resolution. These fields are not sent to the LLM. Additional optional fields: `top_p`, `frequency_penalty`, `presence_penalty`, `stop`, `n`, `top_k`, `min_p`, `repeat_penalty`, `seed`, `logit_bias`. The extended sampling parameters (`top_k`, `min_p`, `repeat_penalty`, `seed`, `logit_bias`) are supported by local inference servers (LM Studio, ollama, vLLM) and are forwarded as-is when set.
 
 **Response (non-streaming, OpenAI-compatible):**
 
@@ -395,6 +544,11 @@ RPBot uses environment variables with the `RPBOT_` prefix, managed by [Pydantic 
 | `RPBOT_DEBUG` | `bool` | `false` | Enable debug mode |
 | `RPBOT_HOST` | `str` | `127.0.0.1` | Server bind address |
 | `RPBOT_PORT` | `int` | `8888` | Server bind port |
+| `RPBOT_CHARACTERS_DIR` | `str` | `~/rpbot/characters` | Character card files directory (supports `~`) |
+| `RPBOT_LORE_DIR` | `str` | `~/rpbot/lore` | Lorebook JSON files directory (supports `~`) |
+| `RPBOT_GLOBAL_LORE` | `str` | *(empty)* | Comma-separated lore IDs always active for all chats |
+| `RPBOT_SESSION_TTL` | `int` | `0` | Session expiry in seconds (0 = no expiry) |
+| `RPBOT_SESSION_CLEANUP_INTERVAL` | `int` | `300` | Seconds between expired session cleanup runs |
 | `RPBOT_LLM_BASE_URL` | `str` | `http://localhost:1234` | Local LLM server URL |
 | `RPBOT_LLM_MODEL` | `str` | `default` | Model name in LLM server |
 | `RPBOT_LLM_TIMEOUT` | `float` | `120.0` | LLM request timeout (seconds) |

@@ -67,6 +67,46 @@ class ChatRequest(BaseModel):
     logit_bias: dict[str, float] | None = None
 
     # RPBot extensions — excluded from the payload sent to the LLM
+    session_id: str | None = Field(
+        default=None,
+        exclude=True,
+        description="Session ID for conversation history tracking. "
+        "If not provided, auto-generated from character UUID + user name. "
+        "Excluded from the payload sent to the LLM.",
+    )
+    reset_session: bool = Field(
+        default=False,
+        exclude=True,
+        description="If true, clears the session history before processing. "
+        "Excluded from the payload sent to the LLM.",
+    )
+    lore_ids: list[str] | None = Field(
+        default=None,
+        exclude=True,
+        description="List of lorebook IDs to include in the prompt. "
+        "Entries are loaded from the lore store and merged with character book. "
+        "Excluded from the payload sent to the LLM.",
+    )
+    force_lore: bool = Field(
+        default=False,
+        exclude=True,
+        description="If true, all lore entries are injected regardless of keyword matching. "
+        "Overrides SillyTavern keyword-activation behavior. "
+        "Excluded from the payload sent to the LLM.",
+    )
+    extra_system_prompt: str | None = Field(
+        default=None,
+        exclude=True,
+        description="Additional system prompt text injected before the character context. "
+        "Excluded from the payload sent to the LLM.",
+    )
+    character_id: str | None = Field(
+        default=None,
+        exclude=True,
+        description="ID of a server-side character to load. "
+        "Mutually exclusive with character_card. "
+        "Excluded from the payload sent to the LLM.",
+    )
     character_card: dict[str, Any] | None = Field(
         default=None,
         exclude=True,
@@ -103,6 +143,12 @@ class CompletionUsage(BaseModel):
     total_tokens: int
 
 
+class RpbotExtensions(BaseModel):
+    """RPBot-specific extension data on chat completion responses."""
+
+    session_id: str | None = None
+
+
 class ChatCompletionResponse(BaseModel):
     """Full response from ``POST /v1/chat/completions`` (non-streaming)."""
 
@@ -112,6 +158,7 @@ class ChatCompletionResponse(BaseModel):
     model: str
     choices: list[ChatCompletionChoice]
     usage: CompletionUsage | None = None
+    rpbot: RpbotExtensions | None = None
 
 
 # ---------------------------------------------------------------------------

@@ -115,8 +115,13 @@ class PromptAssembler:
                 )
             )
 
-        # 8. Chat history (user's original messages)
-        messages.extend(user_messages)
+        # 8. Chat history (user's original messages, with macro resolution)
+        for msg in user_messages:
+            resolved_content = resolve(msg.content)
+            if resolved_content != msg.content:
+                messages.append(ChatMessage(role=msg.role, content=resolved_content))
+            else:
+                messages.append(msg)
 
         # 9. Post-history instructions
         phi = resolve(self._card.post_history_instructions)
