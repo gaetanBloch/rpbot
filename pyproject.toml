@@ -30,7 +30,7 @@ dependencies = [
     "pydantic>=2.10.0",          # Data validation and serialization
     "pydantic-settings>=2.7.0",  # Environment-based configuration
     "httpx>=0.28.0",             # Async HTTP client (for LLM provider communication)
-    "python-multipart>=0.0.22",
+    "python-multipart>=0.0.27",
 ]
 
 [project.optional-dependencies]
