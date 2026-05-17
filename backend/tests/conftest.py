@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from rpbot.app import create_app
 from rpbot.llm import LLMClient
+from rpbot.models import ChatMessage
 from rpbot.prompt.models import (
     CharacterBook,
     CharacterCard,
@@ -91,4 +92,19 @@ def character_with_lorebook(sample_character_v2) -> CharacterCard:
         spec="chara_card_v2",
         spec_version="2.0",
         data=sample_character_v2,
+    )
+
+
+@pytest.fixture
+def vision_message():
+    """A user message with both text and image content parts."""
+    return ChatMessage(
+        role="user",
+        content=[
+            {"type": "text", "text": "What do you see?"},
+            {
+                "type": "image_url",
+                "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="},
+            },
+        ],
     )

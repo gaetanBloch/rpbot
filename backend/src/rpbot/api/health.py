@@ -1,19 +1,12 @@
-"""Health check endpoint.
+"""Health check and server defaults endpoints.
 
-Provides a simple ``GET /health`` route that returns the service status.
-This endpoint is used by:
-
-- **Load balancers** to determine if the instance is ready to receive traffic
-- **Monitoring tools** to check service availability
-- **Developers** to verify the server is running after setup
-
-The response is intentionally minimal. Future iterations may include
-subsystem checks (database connectivity, LLM provider reachability).
+Provides ``GET /health`` for service status and ``GET /v1/defaults`` for
+client-visible server configuration (default system prompt, max tokens, etc.).
 """
 
 import logging
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 
 logger = logging.getLogger("rpbot.api.health")
 
@@ -29,3 +22,17 @@ async def health() -> dict[str, str]:
     """
     logger.debug("Health check requested")
     return {"status": "ok"}
+
+
+@router.get("/v1/defaults")
+async def get_defaults(request: Request) -> dict:
+    """Return server default configuration values for client display.
+
+    Exposes the default system prompt and max tokens so the UI can
+    pre-populate settings fields without hardcoding values.
+    """
+    settings = getattr(request.app.state, "_settings", None)
+    return {
+        "default_system_prompt": settings.default_system_prompt if settings else "",
+        "llm_max_tokens": settings.llm_max_tokens if settings else 2048,
+    }

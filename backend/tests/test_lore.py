@@ -326,6 +326,86 @@ class TestLoreStore:
 
 
 # ---------------------------------------------------------------------------
+# Tests — collect_extra_entries()
+# ---------------------------------------------------------------------------
+
+
+class TestCollectExtraEntries:
+    """Tests for LoreStore.collect_extra_entries()."""
+
+    def test_per_request_lore(self, store):
+        """Per-request lore_ids should load entries."""
+        from unittest.mock import MagicMock
+
+        request = MagicMock()
+        request.lore_ids = ["eldoria"]
+        entries = store.collect_extra_entries(request)
+        assert len(entries) == 4  # All entries from eldoria lorebook
+
+    def test_global_lore(self, store):
+        """Global lore setting should load entries."""
+        from unittest.mock import MagicMock
+
+        request = MagicMock()
+        request.lore_ids = []
+        settings = MagicMock()
+        settings.global_lore = "eldoria"
+        entries = store.collect_extra_entries(request, settings=settings)
+        assert len(entries) == 4
+
+    def test_deduplication(self, store):
+        """Same lore_id from global + per-request should load only once."""
+        from unittest.mock import MagicMock
+
+        request = MagicMock()
+        request.lore_ids = ["eldoria"]
+        settings = MagicMock()
+        settings.global_lore = "eldoria"
+        entries = store.collect_extra_entries(request, settings=settings)
+        assert len(entries) == 4  # Not 8 (deduped)
+
+    def test_multiple_lore_ids(self, store):
+        """Multiple lore_ids should merge entries from all lorebooks."""
+        from unittest.mock import MagicMock
+
+        request = MagicMock()
+        request.lore_ids = ["eldoria", "bestiary"]
+        entries = store.collect_extra_entries(request)
+        assert len(entries) == 5  # 4 from eldoria + 1 from bestiary
+
+    def test_missing_lore_id_skipped(self, store):
+        """Unknown lore_ids should be skipped without error."""
+        from unittest.mock import MagicMock
+
+        request = MagicMock()
+        request.lore_ids = ["nonexistent", "eldoria"]
+        entries = store.collect_extra_entries(request)
+        assert len(entries) == 4  # Only eldoria entries
+
+    def test_empty_request(self, store):
+        """No lore_ids and no settings should return empty."""
+        from unittest.mock import MagicMock
+
+        request = MagicMock()
+        request.lore_ids = []
+        entries = store.collect_extra_entries(request)
+        assert entries == []
+
+    def test_character_bound_lore(self, store):
+        """Character card extensions.world should load entries."""
+        from unittest.mock import MagicMock
+
+        request = MagicMock()
+        request.lore_ids = []
+        card = MagicMock()
+        card_v2 = MagicMock()
+        card_v2.extensions = {"world": "eldoria", "extra_lore": ["bestiary"]}
+        card.as_v2.return_value = card_v2
+        entries = store.collect_extra_entries(request, character_card=card)
+        assert len(entries) == 5  # 4 from eldoria + 1 from bestiary
+
+
+# ---------------------------------------------------------------------------
 # Tests — API endpoints
 # ---------------------------------------------------------------------------
 

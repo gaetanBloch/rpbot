@@ -22,6 +22,8 @@
   </header>
 
   <div id="main">
+    <div id="sidebar-backdrop" class="hidden"></div>
+    <div id="right-panel-backdrop" class="hidden"></div>
     <!-- Sidebar -->
     <aside id="sidebar">
       <section class="sidebar-section">
@@ -88,6 +90,77 @@
               <button id="sysprompt-delete" class="sidebar-btn" disabled>Delete</button>
             </div>
           </fieldset>
+          <fieldset id="tts-fieldset">
+            <legend>Text-to-Speech</legend>
+            <label class="tts-toggle-label">
+              <input id="setting-tts-autoplay" type="checkbox"> Autoplay responses
+              <span id="tts-autoplay-warning" class="tts-warning hidden">May not work on iOS</span>
+            </label>
+            <label>Mode
+              <select id="setting-tts-mode">
+                <option value="browser" selected>Browser (built-in)</option>
+                <option value="server">Server (qwen3-tts)</option>
+              </select>
+            </label>
+            <div id="tts-browser-settings">
+              <label>Voice Preset
+                <select id="setting-tts-browser-preset">
+                  <option value="man">Man</option>
+                  <option value="woman" selected>Woman</option>
+                  <option value="boy">Boy</option>
+                  <option value="girl">Girl</option>
+                  <option value="old_man">Old Man</option>
+                  <option value="old_woman">Old Woman</option>
+                </select>
+              </label>
+              <details class="tts-advanced">
+                <summary>Advanced: Pick raw voice</summary>
+                <select id="setting-tts-browser-raw">
+                  <option value="">Use preset</option>
+                </select>
+              </details>
+            </div>
+            <div id="tts-server-settings" class="hidden">
+              <label>Voice
+                <select id="setting-tts-voice">
+                  <option value="">Loading...</option>
+                </select>
+              </label>
+              <label>Model Size
+                <select id="setting-tts-model">
+                  <option value="0.6B">0.6B (Fast)</option>
+                  <option value="1.5B">1.5B (Balanced)</option>
+                  <option value="1.7B" selected>1.7B (Quality)</option>
+                </select>
+              </label>
+              <label>Emotion/Style
+                <input id="setting-tts-emotion" type="text" placeholder="e.g. Speak warmly">
+              </label>
+            </div>
+          </fieldset>
+          <fieldset id="imagen-fieldset">
+            <legend>Image Generation</legend>
+            <label class="imagen-toggle-label">
+              <input id="setting-imagen-enhance" type="checkbox" checked> Auto-enhance prompts
+            </label>
+            <label>Workflow
+              <select id="setting-imagen-workflow">
+                <option value="">Loading...</option>
+              </select>
+            </label>
+            <label>Seed <span id="imagen-seed-val">—</span>
+              <input id="setting-imagen-seed" type="number" value="" placeholder="Random">
+            </label>
+            <label>Size
+              <select id="setting-imagen-size">
+                <option value="512x512">512x512</option>
+                <option value="768x768">768x768</option>
+                <option value="1024x1024" selected>1024x1024</option>
+                <option value="1024x768">1024x768 (Landscape)</option>
+                <option value="768x1024">768x1024 (Portrait)</option>
+              </select>
+            </label>
+          </fieldset>
         </div>
       </section>
     </aside>
@@ -96,50 +169,159 @@
     <div id="chat-container">
       <div id="chat-messages"></div>
 
-      <div id="chat-actions">
-        <button id="btn-new-chat" disabled>New Chat</button>
-        <button id="btn-reset-session" disabled>Reset Session</button>
-        <span class="chat-actions-sep"></span>
-        <button id="btn-export-json" disabled title="Export conversation as JSON (importable)">Export JSON</button>
-        <button id="btn-export-md" disabled title="Export conversation as Markdown">Export MD</button>
-        <button id="btn-import-json" title="Import conversation from JSON">Import JSON</button>
-        <input id="file-import-json" type="file" accept=".json" hidden>
-      </div>
-
+      <input id="file-import-json" type="file" accept=".json" hidden>
+      <input id="file-image-attach" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+      <div id="image-preview-area" class="hidden"></div>
       <div id="chat-input-area">
+        <div id="chat-menu-wrapper">
+          <button id="btn-chat-menu" type="button" title="Actions">&#x22EE;</button>
+          <div id="chat-menu-popover" class="hidden">
+            <button id="btn-new-chat" class="menu-item" disabled>
+              <span class="menu-icon">+</span> New Chat
+            </button>
+            <button id="btn-reset-session" class="menu-item" disabled>
+              <span class="menu-icon">&#x27F2;</span> Reset Session
+            </button>
+            <div class="menu-sep"></div>
+            <button id="btn-char-editor" class="menu-item menu-item-mobile-only" disabled>
+              <span class="menu-icon">&#x270E;</span> Character Editor
+            </button>
+            <button id="btn-generate-image" class="menu-item" disabled>
+              <span class="menu-icon">&#x1F5BC;</span> Generate Image
+            </button>
+            <div class="menu-sep"></div>
+            <button id="btn-export-json" class="menu-item" disabled>
+              <span class="menu-icon">&#x2193;</span> Export JSON
+            </button>
+            <button id="btn-export-md" class="menu-item" disabled>
+              <span class="menu-icon">&#x2193;</span> Export Markdown
+            </button>
+            <button id="btn-import-json" class="menu-item">
+              <span class="menu-icon">&#x2191;</span> Import JSON
+            </button>
+          </div>
+        </div>
+        <button id="btn-attach-image" type="button" title="Attach image" disabled>&#128247;</button>
         <textarea id="chat-input" placeholder="Type a message..." rows="1" disabled></textarea>
         <button id="btn-send" disabled>Send &#9654;</button>
       </div>
     </div>
 
-    <!-- Inspect Panel -->
-    <aside id="inspect-panel" class="hidden">
-      <div class="inspect-header">
-        <span class="inspect-title">Inspect</span>
-        <button id="inspect-close" title="Close">&times;</button>
+    <!-- ImageGen Panel -->
+    <aside id="imagen-panel" class="hidden">
+      <div class="imagen-header">
+        <span class="imagen-title">Generate Image</span>
+        <button id="imagen-close" title="Close">&times;</button>
       </div>
-      <div class="inspect-meta" id="inspect-meta"></div>
-      <div class="inspect-body">
-        <details class="inspect-section" id="inspect-sysprompt">
-          <summary>System Prompt</summary>
-          <div class="inspect-section-content"></div>
-        </details>
-        <details class="inspect-section" id="inspect-lore">
-          <summary>Lore</summary>
-          <div class="inspect-section-content"></div>
-        </details>
-        <details class="inspect-section" id="inspect-context">
-          <summary>Context Sent</summary>
-          <div class="inspect-section-content"></div>
-        </details>
-        <details class="inspect-section" id="inspect-user-msg" open>
-          <summary>User Message</summary>
-          <div class="inspect-section-content"></div>
-        </details>
-        <details class="inspect-section" id="inspect-bot-resp" open>
-          <summary>Bot Response</summary>
-          <div class="inspect-section-content"></div>
-        </details>
+      <div class="imagen-body">
+        <label>Mode
+          <select id="imagen-mode-select">
+            <option value="full">Full Scene</option>
+            <option value="scene">Scene Only</option>
+            <option value="character">Character Only</option>
+            <option value="user">User Only</option>
+            <option value="both">Character + User</option>
+            <option value="custom">Custom Prompt</option>
+          </select>
+        </label>
+        <label id="imagen-custom-label" class="hidden">Custom Prompt
+          <textarea id="imagen-custom-prompt" rows="3" placeholder="Describe the image..."></textarea>
+        </label>
+        <label class="imagen-checkbox">
+          <input id="imagen-enhance-toggle" type="checkbox" checked> Enhance prompt with AI
+        </label>
+        <div class="imagen-actions">
+          <button id="btn-imagen-generate">Generate</button>
+          <span id="imagen-status"></span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Right Panel (Character Editor + Inspect overlay) -->
+    <aside id="right-panel" class="hidden">
+      <!-- Character Editor (default view) -->
+      <div id="char-editor">
+        <div class="inspect-header">
+          <span class="inspect-title" id="char-editor-title">Character</span>
+          <button id="char-editor-reset" class="char-editor-btn" title="Reset to original">Reset</button>
+          <button id="char-editor-close" class="char-editor-btn" title="Close">&times;</button>
+        </div>
+        <div class="inspect-body">
+          <details class="inspect-section" open>
+            <summary>Description</summary>
+            <div class="inspect-section-content">
+              <textarea id="char-edit-description" class="char-edit-field" rows="4" spellcheck="false"></textarea>
+            </div>
+          </details>
+          <details class="inspect-section" open>
+            <summary>Personality</summary>
+            <div class="inspect-section-content">
+              <textarea id="char-edit-personality" class="char-edit-field" rows="3" spellcheck="false"></textarea>
+            </div>
+          </details>
+          <details class="inspect-section">
+            <summary>Scenario</summary>
+            <div class="inspect-section-content">
+              <textarea id="char-edit-scenario" class="char-edit-field" rows="3" spellcheck="false"></textarea>
+            </div>
+          </details>
+          <details class="inspect-section">
+            <summary>System Prompt</summary>
+            <div class="inspect-section-content">
+              <textarea id="char-edit-system-prompt" class="char-edit-field" rows="3" spellcheck="false"></textarea>
+            </div>
+          </details>
+          <details class="inspect-section">
+            <summary>First Message</summary>
+            <div class="inspect-section-content">
+              <textarea id="char-edit-first-mes" class="char-edit-field" rows="3" spellcheck="false"></textarea>
+            </div>
+          </details>
+          <details class="inspect-section">
+            <summary>Post-History Instructions</summary>
+            <div class="inspect-section-content">
+              <textarea id="char-edit-post-history" class="char-edit-field" rows="2" spellcheck="false"></textarea>
+            </div>
+          </details>
+          <details class="inspect-section">
+            <summary>Example Messages</summary>
+            <div class="inspect-section-content">
+              <textarea id="char-edit-mes-example" class="char-edit-field" rows="3" spellcheck="false"></textarea>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <!-- Inspect Panel (overlay when clicking assistant bubble) -->
+      <div id="inspect-panel" class="hidden">
+        <div class="inspect-header">
+          <button id="inspect-back" class="char-editor-btn" title="Back to character">&larr; Back</button>
+          <span class="inspect-title">Inspect</span>
+          <span></span>
+        </div>
+        <div class="inspect-meta" id="inspect-meta"></div>
+        <div class="inspect-body">
+          <details class="inspect-section" id="inspect-sysprompt">
+            <summary>System Prompt</summary>
+            <div class="inspect-section-content"></div>
+          </details>
+          <details class="inspect-section" id="inspect-lore">
+            <summary>Lore</summary>
+            <div class="inspect-section-content"></div>
+          </details>
+          <details class="inspect-section" id="inspect-context">
+            <summary>Context Sent</summary>
+            <div class="inspect-section-content"></div>
+          </details>
+          <details class="inspect-section" id="inspect-user-msg" open>
+            <summary>User Message</summary>
+            <div class="inspect-section-content"></div>
+          </details>
+          <details class="inspect-section" id="inspect-bot-resp" open>
+            <summary>Bot Response</summary>
+            <div class="inspect-section-content"></div>
+          </details>
+        </div>
       </div>
     </aside>
   </div>
@@ -149,6 +331,8 @@
     <span id="status-connection">Connecting...</span>
     <span id="status-model">—</span>
     <span id="status-session">—</span>
+    <span id="status-tts">TTS: —</span>
+    <span id="status-imagen">IMG: —</span>
   </footer>
 
   <script src="app.js"></script>

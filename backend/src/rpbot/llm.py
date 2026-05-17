@@ -32,6 +32,7 @@ from rpbot.models import (
     CompletionUsage,
     ModelListResponse,
     ModelObject,
+    content_as_text,
 )
 
 logger = logging.getLogger("rpbot.llm")
@@ -53,12 +54,30 @@ class LLMClient:
         )
         self._default_model = settings.llm_model
         self._default_max_tokens = settings.llm_max_tokens
+        self._echo_mode = settings.echo_mode
+        self._vision_models: set[str] = set()  # model IDs with vision capability
 
     def _build_payload(self, request: ChatRequest) -> dict:
         """Build the OpenAI-compatible request payload."""
+        model = request.model or self._default_model
+        has_vision = model in self._vision_models
+
+        messages = []
+        for msg in request.messages:
+            dumped = msg.model_dump(exclude_none=True)
+            # Flatten content arrays to text for non-vision models
+            if isinstance(dumped["content"], list) and not has_vision:
+                text = content_as_text(msg.content)
+                dumped["content"] = text or "Describe what you see."
+                logger.debug(
+                    "Flattened content array to text for non-vision model %s",
+                    model,
+                )
+            messages.append(dumped)
+
         payload: dict = {
-            "model": request.model or self._default_model,
-            "messages": [msg.model_dump() for msg in request.messages],
+            "model": model,
+            "messages": messages,
             "temperature": request.temperature,
             "max_tokens": request.max_tokens or self._default_max_tokens,
             "stream": request.stream,
@@ -165,6 +184,19 @@ class LLMClient:
             normalized.append(m)
 
         models = [ModelObject.model_validate(m) for m in normalized]
+
+        # Cache vision-capable model IDs
+        self._vision_models = {
+            m.id
+            for m in models
+            if m.capabilities and m.capabilities.vision
+        }
+        if self._vision_models:
+            logger.info(
+                "Vision-capable models: %s",
+                ", ".join(sorted(self._vision_models)),
+            )
+
         logger.info("Fetched %d model(s) from LLM server", len(models))
         return ModelListResponse(data=models)
 
@@ -173,6 +205,28 @@ class LLMClient:
         model = request.model or self._default_model
         logger.info("Sending completion request to model=%s", model)
         user_logger.info("ChatRequest payload: %s", request.model_dump_json())
+
+        # Echo mode: return user's last message as assistant response (for E2E testing)
+        if self._echo_mode:
+            logger.info("Echo mode enabled — returning user message as response")
+            user_content = ""
+            for msg in reversed(request.messages):
+                if msg.role == "user":
+                    user_content = content_as_text(msg.content)
+                    break
+            return ChatCompletionResponse(
+                id=_generate_id(),
+                created=int(time.time()),
+                model=model,
+                choices=[
+                    ChatCompletionChoice(
+                        index=0,
+                        message=ChatMessage(role="assistant", content=f"[Echo] {user_content}"),
+                        finish_reason="stop",
+                    )
+                ],
+                usage=CompletionUsage(prompt_tokens=0, completion_tokens=0, total_tokens=0),
+            )
 
         payload = self._build_payload(request)
         start = time.monotonic()
@@ -253,6 +307,68 @@ class LLMClient:
         model = request.model or self._default_model
         logger.info("Sending stream request to model=%s", model)
         user_logger.info("ChatRequest payload (stream): %s", request.model_dump_json())
+
+        # Echo mode: simulate streaming by yielding user's message as chunks
+        if self._echo_mode:
+            logger.info("Echo mode enabled — streaming user message as response")
+            user_content = ""
+            for msg in reversed(request.messages):
+                if msg.role == "user":
+                    user_content = content_as_text(msg.content)
+                    break
+            echo_response = f"[Echo] {user_content}"
+            stream_id = _generate_id()
+            stream_created = int(time.time())
+
+            # Yield initial chunk with role
+            initial_chunk = ChatCompletionChunk(
+                id=stream_id,
+                created=stream_created,
+                model=model,
+                choices=[
+                    ChatCompletionChunkChoice(
+                        index=0,
+                        delta=ChatCompletionChunkDelta(role="assistant", content=None),
+                        finish_reason=None,
+                    )
+                ],
+            )
+            yield f"data: {initial_chunk.model_dump_json()}\n\n"
+
+            # Yield content in small chunks to simulate streaming
+            chunk_size = 10
+            for i in range(0, len(echo_response), chunk_size):
+                content_piece = echo_response[i : i + chunk_size]
+                content_chunk = ChatCompletionChunk(
+                    id=stream_id,
+                    created=stream_created,
+                    model=model,
+                    choices=[
+                        ChatCompletionChunkChoice(
+                            index=0,
+                            delta=ChatCompletionChunkDelta(role=None, content=content_piece),
+                            finish_reason=None,
+                        )
+                    ],
+                )
+                yield f"data: {content_chunk.model_dump_json()}\n\n"
+
+            # Yield final chunk with finish_reason
+            final_chunk = ChatCompletionChunk(
+                id=stream_id,
+                created=stream_created,
+                model=model,
+                choices=[
+                    ChatCompletionChunkChoice(
+                        index=0,
+                        delta=ChatCompletionChunkDelta(role=None, content=None),
+                        finish_reason="stop",
+                    )
+                ],
+            )
+            yield f"data: {final_chunk.model_dump_json()}\n\n"
+            yield "data: [DONE]\n\n"
+            return
 
         payload = self._build_payload(request)
         start = time.monotonic()
@@ -336,6 +452,7 @@ class LLMClient:
             ) from None
         except httpx.HTTPStatusError as exc:
             logger.error("LLM server error during streaming: %s", exc.response.status_code)
+            await exc.response.aread()
             raise HTTPException(
                 status_code=exc.response.status_code,
                 detail=f"LLM server error: {exc.response.text}",

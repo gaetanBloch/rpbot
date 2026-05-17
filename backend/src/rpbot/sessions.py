@@ -19,7 +19,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from rpbot.config import Settings
-from rpbot.models import ChatMessage
+from rpbot.models import ChatMessage, MessageContent, content_as_text
 
 logger = logging.getLogger("rpbot.sessions")
 user_logger = logging.getLogger("rpbot.user")
@@ -33,12 +33,14 @@ def _generate_session_id(character_uuid: str, user_name: str) -> str:
     return str(uuid.uuid5(_SESSION_UUID_NAMESPACE, f"{character_uuid}:{user_name}"))
 
 
-def estimate_tokens(text: str) -> int:
+def estimate_tokens(content: MessageContent) -> int:
     """Estimate token count using a simple heuristic.
 
     Uses ~4 chars per token as a rough approximation for English text.
     This is close enough for local LLMs (actual tokenizer varies by model).
+    Accepts both plain strings and multimodal content arrays.
     """
+    text = content_as_text(content) if not isinstance(content, str) else content
     return max(1, len(text) // 4) if text else 0
 
 
@@ -183,6 +185,50 @@ class SessionManager:
         )
         return session
 
+    def create_with_messages(
+        self,
+        character_uuid: str,
+        character_id: str,
+        user_name: str,
+        messages: list[ChatMessage],
+        session_id: str | None = None,
+    ) -> Session:
+        """Create a session pre-populated with messages.
+
+        Used for importing conversation history so the server has context
+        for subsequent chat requests. If a session with the same ID already
+        exists, it is replaced.
+
+        Args:
+            character_uuid: The character's deterministic UUID.
+            character_id: The character's filename stem.
+            user_name: The user's display name.
+            messages: Pre-existing conversation messages.
+            session_id: Optional explicit session ID override.
+
+        Returns:
+            The newly created :class:`Session`.
+        """
+        if session_id is None:
+            session_id = _generate_session_id(character_uuid, user_name)
+
+        session = Session(
+            id=session_id,
+            character_id=character_id,
+            character_uuid=character_uuid,
+            user_name=user_name,
+            messages=messages,
+        )
+        self._sessions[session_id] = session
+        logger.info(
+            "Created session %s with %d messages for character=%s user=%s",
+            session_id,
+            len(messages),
+            character_id,
+            user_name,
+        )
+        return session
+
     def get(self, session_id: str) -> Session | None:
         """Get a session by ID, or None if not found."""
         session = self._sessions.get(session_id)
@@ -238,7 +284,9 @@ class SessionManager:
         )
         return session
 
-    def edit_message(self, session_id: str, message_index: int, content: str) -> Session | None:
+    def edit_message(
+        self, session_id: str, message_index: int, content: MessageContent
+    ) -> Session | None:
         """Edit the content of a specific message in a session.
 
         Returns:
@@ -249,7 +297,7 @@ class SessionManager:
             return None
         if message_index < 0 or message_index >= len(session.messages):
             return None
-        old_content = session.messages[message_index].content[:80]
+        old_content = content_as_text(session.messages[message_index].content)[:80]
         session.messages[message_index] = ChatMessage(
             role=session.messages[message_index].role,
             content=content,
@@ -260,7 +308,66 @@ class SessionManager:
             session_id[:8],
             message_index,
             old_content,
-            content[:80],
+            content_as_text(content)[:80],
+        )
+        return session
+
+    def delete_message(self, session_id: str, message_index: int) -> Session | None:
+        """Delete a message at a specific index from a session.
+
+        If the deleted message is an assistant message, the corresponding
+        exchange record is also removed.
+
+        Returns:
+            The updated session, or None if not found or index out of range.
+        """
+        session = self._sessions.get(session_id)
+        if session is None:
+            return None
+        if message_index < 0 or message_index >= len(session.messages):
+            return None
+
+        msg = session.messages[message_index]
+
+        # If assistant message, find and remove the matching exchange
+        if msg.role == "assistant":
+            # Count which assistant message this is (0-based)
+            assistant_idx = sum(
+                1 for m in session.messages[:message_index] if m.role == "assistant"
+            )
+            if assistant_idx < len(session.exchanges):
+                session.exchanges.pop(assistant_idx)
+
+        session.messages.pop(message_index)
+        session.last_active = time.time()
+        logger.info(
+            "Session %s message[%d] deleted: role=%s, content=%r",
+            session_id[:8],
+            message_index,
+            msg.role,
+            content_as_text(msg.content)[:80],
+        )
+        return session
+
+    def truncate_messages(self, session_id: str, count: int) -> Session | None:
+        """Truncate session messages to keep only the first ``count`` messages.
+
+        Returns:
+            The updated session, or None if not found.
+        """
+        session = self._sessions.get(session_id)
+        if session is None:
+            return None
+        if count < 0 or count >= len(session.messages):
+            return session
+        removed = len(session.messages) - count
+        session.messages = session.messages[:count]
+        session.last_active = time.time()
+        logger.info(
+            "Session %s truncated to %d messages (removed %d)",
+            session_id[:8],
+            count,
+            removed,
         )
         return session
 
@@ -345,7 +452,7 @@ class SessionManager:
         session.last_active = time.time()
 
         last_user = next(
-            (m.content[:100] for m in reversed(user_messages) if m.role == "user"),
+            (content_as_text(m.content)[:100] for m in reversed(user_messages) if m.role == "user"),
             "",
         )
 
@@ -354,7 +461,7 @@ class SessionManager:
         per_message = [estimate_tokens(m.content) for m in ctx]
         context_total = sum(per_message)
         user_tokens = estimate_tokens(last_user)
-        assistant_tokens = estimate_tokens(assistant_message.content)
+        assistant_tokens = estimate_tokens(content_as_text(assistant_message.content))
 
         token_counts = ExchangeTokenCounts(
             context_total=context_total,
@@ -377,7 +484,7 @@ class SessionManager:
                 context_messages=ctx,
                 llm_params=llm_params or {},
                 user_message=last_user,
-                assistant_response=assistant_message.content,
+                assistant_response=content_as_text(assistant_message.content),
                 token_counts=token_counts,
                 timing=timing,
                 lore_info=lore_info or ExchangeLoreInfo(),
@@ -389,8 +496,8 @@ class SessionManager:
             "Session exchange: id=%s, user=%r → assistant=%r (%d chars), total=%d msgs",
             session_id[:8],
             last_user,
-            assistant_message.content[:100],
-            len(assistant_message.content),
+            content_as_text(assistant_message.content)[:100],
+            len(content_as_text(assistant_message.content)),
             len(session.messages),
         )
 

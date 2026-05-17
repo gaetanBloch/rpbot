@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RPBot Interactive Guide</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div id="guide-root">
+    <!-- Scenario Selection Modal -->
+    <div id="scenario-modal" class="modal">
+      <div class="modal-content">
+        <h1>Welcome to RPBot</h1>
+        <p>Select the tutorials you'd like to complete:</p>
+
+        <div class="scenario-list">
+          <label class="scenario-item">
+            <input type="checkbox" name="scenario" value="getting-started" checked>
+            <span class="scenario-info">
+              <strong>Getting Started</strong>
+              <span>Select a character and send your first message</span>
+            </span>
+          </label>
+
+          <label class="scenario-item">
+            <input type="checkbox" name="scenario" value="session-management">
+            <span class="scenario-info">
+              <strong>Session Management</strong>
+              <span>Learn to manage conversation history</span>
+            </span>
+          </label>
+
+          <label class="scenario-item">
+            <input type="checkbox" name="scenario" value="tts-setup" checked>
+            <span class="scenario-info">
+              <strong>Voice & TTS</strong>
+              <span>Hear characters speak with qwen3-tts</span>
+            </span>
+          </label>
+
+          <label class="scenario-item">
+            <input type="checkbox" name="scenario" value="imagen-setup" checked>
+            <span class="scenario-info">
+              <strong>Image Generation</strong>
+              <span>Generate images with ComfyUI</span>
+            </span>
+          </label>
+
+          <label class="scenario-item">
+            <input type="checkbox" name="scenario" value="advanced-settings">
+            <span class="scenario-info">
+              <strong>Advanced Settings</strong>
+              <span>Customize temperature, lore, and system prompts</span>
+            </span>
+          </label>
+
+          <label class="scenario-item">
+            <input type="checkbox" name="scenario" value="export-import">
+            <span class="scenario-info">
+              <strong>Export & Import</strong>
+              <span>Save and load your conversations</span>
+            </span>
+          </label>
+        </div>
+
+        <div class="modal-actions">
+          <button id="btn-start-tutorial" class="btn-primary">Start Tutorial</button>
+          <button id="btn-skip-all" class="btn-secondary">Skip to App</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tutorial Overlay (shown during active tutorial) -->
+    <div id="tutorial-overlay" class="hidden">
+      <div id="spotlight"></div>
+      <div id="tutorial-panel">
+        <div class="tutorial-header">
+          <span id="tutorial-progress">Step 1 of 5</span>
+          <button id="btn-finish-early" class="btn-text">Finish Early</button>
+        </div>
+        <div id="tutorial-content">
+          <h2 id="tutorial-title">Step Title</h2>
+          <p id="tutorial-description">Step description goes here.</p>
+        </div>
+        <div class="tutorial-actions">
+          <button id="btn-do-it" class="btn-primary">Do It Yourself</button>
+          <button id="btn-skip-step" class="btn-secondary">Skip Step</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Embedded App (iframe) -->
+    <iframe id="app-frame" src="/ui" title="RPBot App"></iframe>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

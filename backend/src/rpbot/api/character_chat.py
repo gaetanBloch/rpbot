@@ -16,7 +16,13 @@ import time
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from rpbot.models import ChatCompletionResponse, ChatMessage, ChatRequest, RpbotExtensions
+from rpbot.models import (
+    ChatCompletionResponse,
+    ChatMessage,
+    ChatRequest,
+    RpbotExtensions,
+    content_as_text,
+)
 from rpbot.prompt import build_prompt
 from rpbot.prompt.models import WorldInfoEntry
 from rpbot.sessions import ExchangeLoreInfo, LoreEntryInfo, _generate_session_id
@@ -25,65 +31,6 @@ logger = logging.getLogger("rpbot.api.character_chat")
 user_logger = logging.getLogger("rpbot.user")
 
 router = APIRouter(prefix="/v1/characters", tags=["character-chat"])
-
-
-def _collect_extra_lore(
-    request: Request,
-    chat_request: ChatRequest,
-    character_card=None,
-) -> list[WorldInfoEntry]:
-    """Collect world info entries from all lore scopes.
-
-    Scopes (in order, deduplicated):
-    1. Global lore (``RPBOT_GLOBAL_LORE`` setting)
-    2. Character-bound lore (``data.extensions.world`` + ``extra_lore``)
-    3. Per-request lore (``lore_ids`` field on the chat request body)
-    """
-    lore_store = getattr(request.app.state, "lore_store", None)
-    if lore_store is None:
-        return []
-
-    settings = getattr(request.app.state, "_settings", None)
-    seen: set[str] = set()
-    ordered_ids: list[str] = []
-
-    def _add(lore_id: str) -> None:
-        if lore_id and lore_id not in seen:
-            seen.add(lore_id)
-            ordered_ids.append(lore_id)
-
-    # 1. Global lore
-    if settings and settings.global_lore:
-        for lid in settings.global_lore.split(","):
-            _add(lid.strip())
-
-    # 2. Character-bound lore
-    if character_card is not None:
-        card_v2 = character_card.as_v2()
-        extensions = card_v2.extensions or {}
-        world = extensions.get("world")
-        if isinstance(world, str) and world:
-            _add(world)
-        extra_lore = extensions.get("extra_lore")
-        if isinstance(extra_lore, list):
-            for lid in extra_lore:
-                if isinstance(lid, str):
-                    _add(lid)
-
-    # 3. Per-request lore
-    if chat_request.lore_ids:
-        for lid in chat_request.lore_ids:
-            _add(lid)
-
-    # Load entries
-    entries: list[WorldInfoEntry] = []
-    for lore_id in ordered_ids:
-        try:
-            entries.extend(lore_store.get_world_info_entries(lore_id))
-        except KeyError:
-            logger.warning("Lorebook '%s' not found, skipping", lore_id)
-
-    return entries
 
 
 @router.post("/{char_id}/chat/completions", response_model=ChatCompletionResponse)
@@ -123,8 +70,23 @@ async def character_chat_completions(
             detail=f"Failed to parse character '{character_id}': {exc}",
         ) from None
 
+    # Apply per-request character overrides (session-scoped, not persisted)
+    if chat_request.character_overrides:
+        # Filter to only fields that exist on the card's data model
+        valid_keys = set(card.data.model_fields)
+        overrides = {k: v for k, v in chat_request.character_overrides.items() if k in valid_keys}
+        if overrides:
+            card = card.model_copy(update={"data": card.data.model_copy(update=overrides)})
+            user_logger.info("Character overrides applied: %s", list(overrides.keys()))
+
     # Collect standalone lore entries (all 3 scopes)
-    extra_entries = _collect_extra_lore(request, chat_request, character_card=card)
+    lore_store = getattr(request.app.state, "lore_store", None)
+    settings = getattr(request.app.state, "_settings", None)
+    extra_entries = (
+        lore_store.collect_extra_entries(chat_request, settings=settings, character_card=card)
+        if lore_store is not None
+        else []
+    )
 
     # Build lore debug info before scanning (captures all entries + keywords)
     lore_entry_infos = [
@@ -232,16 +194,20 @@ async def character_chat_completions(
         )
 
     # Apply prompt pipeline (ignoring body-level character_id/character_card)
+    default_sys = settings.default_system_prompt if settings else ""
     chat_request = build_prompt(
         chat_request,
         card,
         user_name=chat_request.user_name,
+        default_system_prompt=default_sys,
         extra_entries=extra_entries if extra_entries else None,
     )
 
     # Determine which lore entries were activated (appear in assembled messages)
     assembled_context = list(chat_request.messages)
-    assembled_text = " ".join(m.content for m in assembled_context if m.role == "system")
+    assembled_text = " ".join(
+        content_as_text(m.content) for m in assembled_context if m.role == "system"
+    )
     activated_count = 0
     for info in lore_entry_infos:
         if info.content_preview and info.content_preview[:80] in assembled_text:
@@ -288,7 +254,11 @@ async def character_chat_completions(
         chat_request.user_name,
         len(chat_request.messages),
         next(
-            (m.content[:200] for m in reversed(chat_request.messages) if m.role == "user"),
+            (
+                content_as_text(m.content)[:200]
+                for m in reversed(chat_request.messages)
+                if m.role == "user"
+            ),
             None,
         ),
     )
@@ -303,10 +273,15 @@ async def character_chat_completions(
                 yield f"data: {_json.dumps({'rpbot': {'session_id': session.id}})}\n\n"
             collected = []
             t_start = time.time()
+            done_line = None
             async for chunk_line in llm_client.stream(chat_request):
+                # Hold back [DONE] so we can emit exchange data before it
+                if "[DONE]" in chunk_line:
+                    done_line = chunk_line
+                    continue
                 yield chunk_line
                 # Collect assistant content from SSE lines
-                if chunk_line.startswith("data: ") and "[DONE]" not in chunk_line:
+                if chunk_line.startswith("data: "):
                     try:
                         chunk_data = _json.loads(chunk_line[6:])
                         delta = chunk_data.get("choices", [{}])[0].get("delta", {}).get("content")
@@ -315,7 +290,7 @@ async def character_chat_completions(
                     except Exception:
                         pass
             t_end = time.time()
-            # After stream completes, persist to session
+            # Persist exchange and emit record BEFORE [DONE]
             if session is not None and session_manager is not None:
                 assistant_text = "".join(collected)
                 session_manager.append_exchange(
@@ -329,6 +304,11 @@ async def character_chat_completions(
                     lore_info=lore_info,
                     system_prompt=extra_sys,
                 )
+                last_exchange = session.exchanges[-1]
+                yield f"data: {_json.dumps({'rpbot_exchange': last_exchange.model_dump()})}\n\n"
+            # NOW emit [DONE] so the client knows the stream is finished
+            if done_line:
+                yield done_line
 
         return StreamingResponse(
             _stream_with_session(),
@@ -361,7 +341,7 @@ async def character_chat_completions(
 
     # Log the full exchange
     last_user_msg = next(
-        (m.content for m in reversed(original_user_messages) if m.role == "user"),
+        (content_as_text(m.content) for m in reversed(original_user_messages) if m.role == "user"),
         "",
     )
     user_logger.info(

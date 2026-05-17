@@ -218,6 +218,48 @@ class TestSessionManager:
         """delete() should return False for unknown IDs."""
         assert manager.delete("nonexistent") is False
 
+    def test_delete_message_user(self, manager):
+        """delete_message() should remove a user message."""
+        session = manager.get_or_create(
+            character_uuid="uuid-1", character_id="luna", user_name="Alice"
+        )
+        session.messages.append(ChatMessage(role="user", content="hello"))
+        session.messages.append(ChatMessage(role="assistant", content="hi there"))
+
+        result = manager.delete_message(session.id, 0)
+        assert result is not None
+        assert len(result.messages) == 1
+        assert result.messages[0].role == "assistant"
+
+    def test_delete_message_assistant_removes_exchange(self, manager):
+        """delete_message() on an assistant msg should also remove the exchange."""
+        session = manager.get_or_create(
+            character_uuid="uuid-1", character_id="luna", user_name="Alice"
+        )
+        manager.append_exchange(
+            session.id,
+            [ChatMessage(role="user", content="hello")],
+            ChatMessage(role="assistant", content="hi there"),
+        )
+        assert len(session.messages) == 2
+        assert len(session.exchanges) == 1
+
+        result = manager.delete_message(session.id, 1)  # delete assistant msg
+        assert result is not None
+        assert len(result.messages) == 1
+        assert len(result.exchanges) == 0
+
+    def test_delete_message_out_of_range(self, manager):
+        """delete_message() should return None for out-of-range index."""
+        session = manager.get_or_create(
+            character_uuid="uuid-1", character_id="luna", user_name="Alice"
+        )
+        assert manager.delete_message(session.id, 5) is None
+
+    def test_delete_message_nonexistent_session(self, manager):
+        """delete_message() should return None for unknown session."""
+        assert manager.delete_message("nonexistent", 0) is None
+
     def test_list_sessions(self, manager):
         """list_sessions() should return all sessions."""
         manager.get_or_create(character_uuid="uuid-1", character_id="luna", user_name="Alice")
@@ -303,6 +345,55 @@ class TestSessionManager:
         """_cleanup_expired() should do nothing when TTL is 0."""
         manager.get_or_create(character_uuid="uuid-1", character_id="luna", user_name="Alice")
         assert manager._cleanup_expired() == 0
+
+    def test_create_with_messages(self, manager):
+        """create_with_messages() should create a session with pre-populated messages."""
+        messages = [
+            ChatMessage(role="user", content="Hello"),
+            ChatMessage(role="assistant", content="Hi there"),
+        ]
+        session = manager.create_with_messages(
+            character_uuid="uuid-1",
+            character_id="luna",
+            user_name="Alice",
+            messages=messages,
+        )
+
+        assert session.character_id == "luna"
+        assert session.user_name == "Alice"
+        assert len(session.messages) == 2
+        assert session.messages[0].content == "Hello"
+        assert session.messages[1].content == "Hi there"
+
+    def test_create_with_messages_replaces_existing(self, manager):
+        """create_with_messages() should replace an existing session with the same ID."""
+        s1 = manager.get_or_create(character_uuid="uuid-1", character_id="luna", user_name="Alice")
+        s1.messages.append(ChatMessage(role="user", content="old"))
+
+        messages = [ChatMessage(role="user", content="new")]
+        s2 = manager.create_with_messages(
+            character_uuid="uuid-1",
+            character_id="luna",
+            user_name="Alice",
+            messages=messages,
+        )
+
+        assert s2.id == s1.id
+        assert len(s2.messages) == 1
+        assert s2.messages[0].content == "new"
+
+    def test_create_with_messages_explicit_id(self, manager):
+        """create_with_messages() should use explicit session_id when provided."""
+        session = manager.create_with_messages(
+            character_uuid="uuid-1",
+            character_id="luna",
+            user_name="Alice",
+            messages=[],
+            session_id="custom-import-session",
+        )
+
+        assert session.id == "custom-import-session"
+        assert manager.get("custom-import-session") is not None
 
 
 # ---------------------------------------------------------------------------
@@ -392,6 +483,98 @@ class TestSessionEndpoints:
 
         response = client.delete("/v1/sessions/nonexistent")
         assert response.status_code == 404
+
+    def test_delete_message(self, client, app, char_dir):
+        """DELETE /v1/sessions/{id}/messages/{index} should remove the message."""
+        manager = self._setup(app, char_dir)
+        session = manager.get_or_create(
+            character_uuid="uuid-1", character_id="luna", user_name="Alice"
+        )
+        session.messages.append(ChatMessage(role="user", content="Hello"))
+        session.messages.append(ChatMessage(role="assistant", content="Hi!"))
+
+        response = client.delete(f"/v1/sessions/{session.id}/messages/0")
+        assert response.status_code == 200
+        assert response.json()["status"] == "deleted"
+
+        # Verify message was removed
+        response = client.get(f"/v1/sessions/{session.id}")
+        assert len(response.json()["messages"]) == 1
+        assert response.json()["messages"][0]["role"] == "assistant"
+
+    def test_delete_message_not_found(self, client, app, char_dir):
+        """DELETE /v1/sessions/{id}/messages/{index} should 404 for bad index."""
+        manager = self._setup(app, char_dir)
+        session = manager.get_or_create(
+            character_uuid="uuid-1", character_id="luna", user_name="Alice"
+        )
+
+        response = client.delete(f"/v1/sessions/{session.id}/messages/99")
+        assert response.status_code == 404
+
+    def test_create_session_with_messages(self, client, app, char_dir):
+        """POST /v1/sessions should create a session with pre-populated messages."""
+        self._setup(app, char_dir)
+
+        response = client.post(
+            "/v1/sessions",
+            json={
+                "character_uuid": "uuid-1",
+                "character_id": "luna",
+                "user_name": "Alice",
+                "messages": [
+                    {"role": "user", "content": "Hello"},
+                    {"role": "assistant", "content": "Hi there"},
+                ],
+            },
+        )
+
+        assert response.status_code == 201
+        data = response.json()
+        assert data["character_id"] == "luna"
+        assert data["user_name"] == "Alice"
+        assert len(data["messages"]) == 2
+        assert data["messages"][0]["content"] == "Hello"
+
+    def test_create_session_empty_messages(self, client, app, char_dir):
+        """POST /v1/sessions with no messages should create an empty session."""
+        self._setup(app, char_dir)
+
+        response = client.post(
+            "/v1/sessions",
+            json={
+                "character_uuid": "uuid-2",
+                "character_id": "kael",
+                "user_name": "Bob",
+            },
+        )
+
+        assert response.status_code == 201
+        data = response.json()
+        assert data["character_id"] == "kael"
+        assert len(data["messages"]) == 0
+
+    def test_create_session_with_explicit_id(self, client, app, char_dir):
+        """POST /v1/sessions with explicit session_id should use it."""
+        self._setup(app, char_dir)
+
+        response = client.post(
+            "/v1/sessions",
+            json={
+                "character_uuid": "uuid-1",
+                "character_id": "luna",
+                "user_name": "Alice",
+                "session_id": "my-import-session",
+                "messages": [{"role": "user", "content": "test"}],
+            },
+        )
+
+        assert response.status_code == 201
+        assert response.json()["id"] == "my-import-session"
+
+        # Verify it's retrievable
+        get_response = client.get("/v1/sessions/my-import-session")
+        assert get_response.status_code == 200
 
 
 # ---------------------------------------------------------------------------

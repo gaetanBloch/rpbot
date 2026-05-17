@@ -432,6 +432,67 @@ class LoreStore:
         logger.info("Replaced lorebook: %s", lore_id)
         return lore_id
 
+    def collect_extra_entries(
+        self,
+        chat_request,
+        settings=None,
+        character_card=None,
+    ) -> list[WorldInfoEntry]:
+        """Collect world info entries from all lore scopes (deduplicated).
+
+        Scopes (in order, deduplicated):
+        1. Global lore (``RPBOT_GLOBAL_LORE`` setting)
+        2. Character-bound lore (``data.extensions.world`` + ``extra_lore``)
+        3. Per-request lore (``lore_ids`` field on the chat request body)
+
+        Args:
+            chat_request: The ChatRequest with optional ``lore_ids``.
+            settings: Application settings (reads ``global_lore``).
+            character_card: Optional CharacterCard for character-bound lore.
+
+        Returns:
+            A merged, deduplicated list of :class:`WorldInfoEntry`.
+        """
+        seen: set[str] = set()
+        ordered_ids: list[str] = []
+
+        def _add(lore_id: str) -> None:
+            if lore_id and lore_id not in seen:
+                seen.add(lore_id)
+                ordered_ids.append(lore_id)
+
+        # 1. Global lore
+        if settings and settings.global_lore:
+            for lid in settings.global_lore.split(","):
+                _add(lid.strip())
+
+        # 2. Character-bound lore
+        if character_card is not None:
+            card_v2 = character_card.as_v2()
+            extensions = card_v2.extensions or {}
+            world = extensions.get("world")
+            if isinstance(world, str) and world:
+                _add(world)
+            extra_lore = extensions.get("extra_lore")
+            if isinstance(extra_lore, list):
+                for lid in extra_lore:
+                    if isinstance(lid, str):
+                        _add(lid)
+
+        # 3. Per-request lore
+        if chat_request.lore_ids:
+            for lid in chat_request.lore_ids:
+                _add(lid)
+
+        entries: list[WorldInfoEntry] = []
+        for lore_id in ordered_ids:
+            try:
+                entries.extend(self.get_world_info_entries(lore_id))
+            except KeyError:
+                logger.warning("Lorebook '%s' not found, skipping", lore_id)
+
+        return entries
+
     def resolve_uuid(self, uuid_str: str) -> str:
         """Resolve a lorebook UUID to its lore ID.
 

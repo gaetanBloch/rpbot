@@ -17,11 +17,46 @@ from pydantic import BaseModel, Field
 # ---------------------------------------------------------------------------
 
 
+class ContentPartText(BaseModel):
+    """A text content part in a multimodal message."""
+
+    type: Literal["text"] = "text"
+    text: str
+
+
+class ImageUrl(BaseModel):
+    """Image URL reference for vision-capable models."""
+
+    url: str
+    detail: Literal["low", "high", "auto"] | None = None
+
+
+class ContentPartImageUrl(BaseModel):
+    """An image content part in a multimodal message."""
+
+    type: Literal["image_url"] = "image_url"
+    image_url: ImageUrl
+
+
+# Union type for content parts
+ContentPart = ContentPartText | ContentPartImageUrl
+
+# Message content: plain string (backward compat) or content array (vision)
+MessageContent = str | list[ContentPart]
+
+
+def content_as_text(content: MessageContent) -> str:
+    """Extract plain text from message content (string or content array)."""
+    if isinstance(content, str):
+        return content
+    return " ".join(part.text for part in content if isinstance(part, ContentPartText)).strip()
+
+
 class ChatMessage(BaseModel):
     """A single message in a conversation."""
 
     role: Literal["system", "user", "assistant"]
-    content: str
+    content: MessageContent
 
 
 # ---------------------------------------------------------------------------
@@ -112,6 +147,13 @@ class ChatRequest(BaseModel):
         exclude=True,
         description="SillyTavern character card JSON for prompt construction. "
         "Parsed into a CharacterCard model by the prompt pipeline. "
+        "Excluded from the payload sent to the LLM.",
+    )
+    character_overrides: dict[str, Any] | None = Field(
+        default=None,
+        exclude=True,
+        description="Partial character data overrides (description, personality, etc.). "
+        "Merged on top of the server-side character card. Session-scoped, not persisted. "
         "Excluded from the payload sent to the LLM.",
     )
     user_name: str = Field(

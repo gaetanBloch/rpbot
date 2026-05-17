@@ -1,7 +1,23 @@
 {
   "private": true,
+  "type": "module",
+  "scripts": {
+    "dev:guide": "vite --config clients/web/vanilla/guide/vite.config.ts",
+    "build:guide": "vite build --config clients/web/vanilla/guide/vite.config.ts",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui"
+  },
   "devDependencies": {
     "@commitlint/cli": "^19",
-    "@commitlint/config-conventional": "^19"
+    "@commitlint/config-conventional": "^19",
+    "@playwright/test": "^1.50",
+    "@cucumber/cucumber": "^11",
+    "playwright-bdd": "^8",
+    "vite": "^6",
+    "typescript": "^5",
+    "tailwindcss": "^4",
+    "sass": "^1",
+    "@types/node": "^22",
+    "@gradio/client": "^1"
   }
 }

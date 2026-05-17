@@ -14,7 +14,7 @@ SillyTavern-compatible prompt ordering:
 9. Post-history instructions
 """
 
-from rpbot.models import ChatMessage
+from rpbot.models import ChatMessage, ContentPartText
 from rpbot.prompt.macros import MacroEngine
 from rpbot.prompt.models import CharacterCardV2, WorldInfoEntry
 
@@ -117,11 +117,21 @@ class PromptAssembler:
 
         # 8. Chat history (user's original messages, with macro resolution)
         for msg in user_messages:
-            resolved_content = resolve(msg.content)
-            if resolved_content != msg.content:
-                messages.append(ChatMessage(role=msg.role, content=resolved_content))
+            if isinstance(msg.content, str):
+                resolved_content = resolve(msg.content)
+                if resolved_content != msg.content:
+                    messages.append(ChatMessage(role=msg.role, content=resolved_content))
+                else:
+                    messages.append(msg)
             else:
-                messages.append(msg)
+                # Content array — resolve macros in text parts, preserve image parts
+                resolved_parts = []
+                for part in msg.content:
+                    if isinstance(part, ContentPartText):
+                        resolved_parts.append(ContentPartText(text=resolve(part.text)))
+                    else:
+                        resolved_parts.append(part)
+                messages.append(ChatMessage(role=msg.role, content=resolved_parts))
 
         # 9. Post-history instructions
         phi = resolve(self._card.post_history_instructions)

@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 from rpbot.config import Settings
 
 logger = logging.getLogger("rpbot.systemprompts")
+user_logger = logging.getLogger("rpbot.user")
 
 _SYSTEM_PROMPT_UUID_NAMESPACE = uuid.UUID("d4e5f6a7-b8c9-4d01-e2f3-4a5b6c7d8e9f")
 
@@ -165,6 +166,7 @@ class SystemPromptStore:
         path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
         self._scan()
         logger.info("Saved system prompt: id=%s, name=%s", prompt_id, name)
+        user_logger.info("System prompt saved: id=%s, name=%s", prompt_id, name)
         return self.get_prompt(prompt_id)
 
     def delete_prompt(self, prompt_id: str) -> bool:
@@ -180,4 +182,5 @@ class SystemPromptStore:
         path.unlink()
         self._scan()
         logger.info("Deleted system prompt: id=%s", prompt_id)
+        user_logger.info("System prompt deleted: id=%s", prompt_id)
         return True

@@ -23,7 +23,7 @@ A backend service that orchestrates conversations with local LLMs ONLY, to deliv
 
 RPBot is a FastAPI-based backend service designed to sit between client applications (TUI, web, desktop) and LLM providers. It manages conversation context, applies roleplay-specific prompt engineering, and exposes a clean REST API for multiple frontend clients.
 
-**Current status:** v0.2.0-dev — health endpoint + OpenAI-compatible chat API (`POST /v1/chat/completions`, `GET /v1/models`, also served without `/v1` prefix) with local LLM integration. Extended sampling parameters (`top_k`, `min_p`, `repeat_penalty`, `seed`, `logit_bias`) forwarded to local inference servers. System prompt construction pipeline with SillyTavern-compatible character card support. File-based character store with native SillyTavern PNG/JSON format support — character discovery, retrieval, and upload endpoints (`GET /characters`, `POST /characters/upload`). Deterministic UUID identification for characters, with a dedicated character chat endpoint (`POST /v1/characters/{uuid}/chat/completions`). Standalone lorebook/world info store with SillyTavern-native format, 3-scope lore binding (global, character-bound, per-request), and CRUD endpoints. In-memory session management with deterministic session IDs, conversation history tracking, optional TTL-based expiry, and session API. Built-in vanilla web UI at `/ui` — dark-themed chat interface with character selection, streaming responses, and session management. SillyTavern, Open WebUI, and any OpenAI-compatible client can connect directly.
+**Current status:** v0.3.0-dev — health endpoint + OpenAI-compatible chat API (`POST /v1/chat/completions`, `GET /v1/models`, also served without `/v1` prefix) with local LLM integration. Extended sampling parameters (`top_k`, `min_p`, `repeat_penalty`, `seed`, `logit_bias`) forwarded to local inference servers. System prompt construction pipeline with SillyTavern-compatible character card support. File-based character store with native SillyTavern PNG/JSON format support — character discovery, retrieval, and upload endpoints (`GET /characters`, `POST /characters/upload`). Deterministic UUID identification for characters, with a dedicated character chat endpoint (`POST /v1/characters/{uuid}/chat/completions`). Standalone lorebook/world info store with SillyTavern-native format, 3-scope lore binding (global, character-bound, per-request), and CRUD endpoints. In-memory session management with deterministic session IDs, conversation history tracking, optional TTL-based expiry, session API, and message editing (`PUT /v1/sessions/{id}/messages`). Reusable system prompts store with file-based JSON storage and full CRUD API (`/system-prompts`). **TTS integration** via qwen3-tts Gradio server — voice presets, emotion control, and generation endpoints (`/v1/tts/*`). **Image generation** via ComfyUI — workflow-based generation with multiple modes (scene, character, user, both, full), prompt enhancement, and SillyTavern-compatible endpoints (`/v1/images/*`). **Vision support** — messages accept both plain text and OpenAI content arrays with `image_url` parts for vision-capable models; web UI supports image attachment via button, clipboard paste, and drag-and-drop. Built-in vanilla web UI at `/ui` — dark-themed chat interface with character selection, streaming responses, session management, conversation export/import, and settings. SillyTavern, Open WebUI, and any OpenAI-compatible client can connect directly.
 
 ### Key Design Goals
 
@@ -145,6 +145,9 @@ rpbot/
 │   │   ├── characters.py       # CharacterStore — file-based character management
 │   │   ├── lore.py             # LoreStore — file-based lorebook management (ST format)
 │   │   ├── sessions.py         # SessionManager — in-memory conversation sessions
+│   │   ├── systemprompts.py    # SystemPromptStore — file-based reusable system prompts
+│   │   ├── tts.py              # TTSClient — qwen3-tts Gradio client
+│   │   ├── imagen.py           # ImageGenClient — ComfyUI workflow client
 │   │   ├── logging.py          # Dual-file logging setup (system + user logs)
 │   │   ├── prompt/             # System prompt construction pipeline
 │   │   │   ├── __init__.py     # Public API: build_prompt()
@@ -159,7 +162,10 @@ rpbot/
 │   │       ├── characters.py   # GET /characters, GET /characters/{id}, POST /characters/upload
 │   │       ├── character_chat.py # POST /v1/characters/{uuid}/chat/completions
 │   │       ├── lore.py         # GET/POST/PUT/DELETE /lore endpoints
-│   │       └── sessions.py     # GET/DELETE /v1/sessions endpoints
+│   │       ├── sessions.py     # GET/PATCH/PUT/DELETE /v1/sessions endpoints
+│   │       ├── systemprompts.py # GET/POST/PUT/DELETE /system-prompts endpoints
+│   │       ├── tts.py          # GET/POST /v1/tts/* endpoints
+│   │       └── imagen.py       # GET/POST /v1/images/* endpoints
 │   └── tests/                  # Test suite
 │       ├── __init__.py
 │       ├── conftest.py         # Shared fixtures (app, client, mock_llm_client)
@@ -173,7 +179,10 @@ rpbot/
 │       ├── test_characters.py  # Character store + API endpoint tests
 │       ├── test_character_chat.py # UUID-based character chat tests
 │       ├── test_lore.py        # Lorebook store + API + converter tests
-│       └── test_sessions.py    # Session manager + API + chat integration tests
+│       ├── test_sessions.py    # Session manager + API + chat integration tests
+│       ├── test_systemprompts.py # System prompt store + API tests
+│       ├── test_tts.py         # TTS client + API endpoint tests
+│       └── test_imagen.py      # ImageGen client + API endpoint tests
 ├── clients/                    # Frontend clients
 │   ├── tui/                    # Terminal UI (planned)
 │   ├── web/
@@ -457,6 +466,255 @@ Get full session details including the complete message history.
 
 Delete a session and its conversation history.
 
+### `PUT /v1/sessions/{session_id}/messages`
+
+Edit a specific message in a session's conversation history.
+
+**Request body:**
+
+```json
+{
+  "message_index": 2,
+  "content": "Updated message content"
+}
+```
+
+**Status codes:**
+
+| Code | Meaning |
+|------|---------|
+| `200` | Message updated successfully |
+| `404` | Session not found or message index out of range |
+
+### `GET /system-prompts`
+
+List all available system prompts.
+
+**Response:**
+
+```json
+[
+  {
+    "id": "strict-narrator",
+    "uuid": "c1d2e3f4-a5b6-5789-cdef-012345678901",
+    "name": "Strict Narrator",
+    "content_length": 58
+  }
+]
+```
+
+### `GET /system-prompts/{prompt_id}`
+
+Get a specific system prompt by ID.
+
+**Response:**
+
+```json
+{
+  "id": "strict-narrator",
+  "uuid": "c1d2e3f4-a5b6-5789-cdef-012345678901",
+  "name": "Strict Narrator",
+  "content": "You must always respond in third person narrative style."
+}
+```
+
+### `POST /system-prompts`
+
+Create a new system prompt. The ID is auto-generated from the name (slugified).
+
+**Request body:**
+
+```json
+{
+  "name": "Strict Narrator",
+  "content": "You must always respond in third person narrative style."
+}
+```
+
+**Status codes:**
+
+| Code | Meaning |
+|------|---------|
+| `201` | System prompt created successfully |
+| `409` | System prompt with that ID already exists |
+| `422` | Validation error (empty name or content) |
+
+### `PUT /system-prompts/{prompt_id}`
+
+Update an existing system prompt.
+
+**Request body:**
+
+```json
+{
+  "name": "Strict Narrator (Updated)",
+  "content": "Always respond in third person narrative. Never break character."
+}
+```
+
+**Status codes:**
+
+| Code | Meaning |
+|------|---------|
+| `200` | System prompt updated successfully |
+| `404` | System prompt not found |
+
+### `DELETE /system-prompts/{prompt_id}`
+
+Delete a system prompt.
+
+**Status codes:**
+
+| Code | Meaning |
+|------|---------|
+| `200` | System prompt deleted successfully |
+| `404` | System prompt not found |
+
+### `GET /v1/tts/status`
+
+Get TTS service status (checks if qwen3-tts server is available).
+
+**Response:**
+
+```json
+{
+  "available": true,
+  "provider": "qwen3-tts",
+  "base_url": "http://localhost:7860"
+}
+```
+
+### `GET /v1/tts/voices`
+
+List available TTS voices (preset and custom).
+
+**Response:**
+
+```json
+{
+  "voices": [
+    {"id": "ryan", "name": "Ryan", "language": "English", "gender": "male", "is_custom": false}
+  ],
+  "custom_voices": []
+}
+```
+
+### `POST /v1/tts/generate`
+
+Generate speech from text. Returns WAV audio.
+
+**Request body:**
+
+```json
+{
+  "text": "Hello, welcome to RPBot!",
+  "voice": "Ryan",
+  "language": "English",
+  "emotion": "Speak warmly and friendly",
+  "model_size": "1.7B",
+  "seed": -1
+}
+```
+
+**Response:** Binary WAV audio with `Content-Type: audio/wav`
+
+**Status codes:**
+
+| Code | Meaning |
+|------|---------|
+| `200` | Audio generated successfully |
+| `422` | Validation error (empty text) |
+| `503` | TTS server unavailable |
+
+### `GET /v1/images/status`
+
+Get image generation service status (checks if ComfyUI server is available).
+
+**Response:**
+
+```json
+{
+  "available": true,
+  "provider": "comfyui",
+  "base_url": "http://localhost:8188",
+  "workflows": ["zimage-turbo", "flux-dev"]
+}
+```
+
+### `GET /v1/images/workflows`
+
+List available ComfyUI workflows.
+
+**Response:**
+
+```json
+{
+  "workflows": [
+    {"name": "zimage-turbo", "description": "Fast SDXL Turbo workflow"}
+  ]
+}
+```
+
+### `POST /v1/images/generate`
+
+Generate an image using ComfyUI. Supports multiple generation modes.
+
+**Request body:**
+
+```json
+{
+  "prompt": "A sunset over mountains",
+  "mode": "full",
+  "character_name": "Luna",
+  "character_appearance": "Silver hair, blue eyes",
+  "user_name": "User",
+  "user_appearance": "Brown hair",
+  "scene_context": "Mountain meadow at dusk",
+  "enhance": true,
+  "width": 1024,
+  "height": 1024,
+  "seed": -1,
+  "workflow": "zimage-turbo",
+  "negative_prompt": "blurry, low quality"
+}
+```
+
+**Generation modes:**
+
+| Mode | Description |
+|------|-------------|
+| `scene` | Environment/setting only |
+| `character` | Character appearance only |
+| `user` | User persona appearance only |
+| `both` | Character + user together |
+| `full` | Complete scene with all elements |
+| `custom` | Use prompt as-is |
+
+**Response:**
+
+```json
+{
+  "image_base64": "iVBORw0KGgoAAAANSUhEUgAA...",
+  "prompt_used": "Enhanced prompt text...",
+  "enhanced_prompt": "Enhanced prompt text...",
+  "seed": 42,
+  "workflow": "zimage-turbo",
+  "generation_time_ms": 1500,
+  "width": 1024,
+  "height": 1024
+}
+```
+
+**Status codes:**
+
+| Code | Meaning |
+|------|---------|
+| `200` | Image generated successfully |
+| `400` | Invalid workflow or parameters |
+| `422` | Validation error |
+| `503` | ComfyUI server unavailable |
+| `504` | Generation timeout |
+
 ### `POST /v1/chat/completions` (also `POST /chat/completions`)
 
 Send messages to the local LLM and get a chat completion. Supports both streaming and non-streaming responses via the `stream` field. Available at both `/v1/chat/completions` and `/chat/completions` for compatibility with all OpenAI-compatible clients.
@@ -486,6 +744,8 @@ Send messages to the local LLM and get a chat completion. Supports both streamin
   }
 }
 ```
+
+**Vision support:** Message `content` accepts both a plain string and an OpenAI content array for vision-capable models: `"content": [{"type": "text", "text": "What's this?"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,..."}}]`. The prompt pipeline and session manager handle both formats transparently.
 
 The `character_id`, `character_card`, and `user_name` fields are RPBot extensions (optional). Use `character_id` to load a server-side character by filename stem (e.g. `"character_id": "luna_nightwhisper"`), or `character_card` to pass an inline card dict. These are mutually exclusive (422 if both set). When provided, the prompt pipeline assembles a system prompt from the character card data with SillyTavern-compatible macro resolution. These fields are not sent to the LLM. Additional optional fields: `top_p`, `frequency_penalty`, `presence_penalty`, `stop`, `n`, `top_k`, `min_p`, `repeat_penalty`, `seed`, `logit_bias`. The extended sampling parameters (`top_k`, `min_p`, `repeat_penalty`, `seed`, `logit_bias`) are supported by local inference servers (LM Studio, ollama, vLLM) and are forwarded as-is when set.
 
@@ -547,6 +807,7 @@ RPBot uses environment variables with the `RPBOT_` prefix, managed by [Pydantic 
 | `RPBOT_CHARACTERS_DIR` | `str` | `~/rpbot/characters` | Character card files directory (supports `~`) |
 | `RPBOT_LORE_DIR` | `str` | `~/rpbot/lore` | Lorebook JSON files directory (supports `~`) |
 | `RPBOT_GLOBAL_LORE` | `str` | *(empty)* | Comma-separated lore IDs always active for all chats |
+| `RPBOT_SYSTEM_PROMPTS_DIR` | `str` | `~/rpbot/system-prompts` | System prompt JSON files directory (supports `~`) |
 | `RPBOT_SESSION_TTL` | `int` | `0` | Session expiry in seconds (0 = no expiry) |
 | `RPBOT_SESSION_CLEANUP_INTERVAL` | `int` | `300` | Seconds between expired session cleanup runs |
 | `RPBOT_LLM_BASE_URL` | `str` | `http://localhost:1234` | Local LLM server URL |
@@ -557,6 +818,13 @@ RPBot uses environment variables with the `RPBOT_` prefix, managed by [Pydantic 
 | `RPBOT_LOG_DIR` | `str` | `~/rpbot/logs` | Directory for log files (supports `~`) |
 | `RPBOT_LOG_MAX_BYTES` | `int` | `10485760` | Max system log file size before rotation (bytes) |
 | `RPBOT_LOG_BACKUP_COUNT` | `int` | `30` | Number of rotated log files to keep |
+| `RPBOT_ECHO_MODE` | `bool` | `false` | Echo user messages instead of calling LLM (for testing) |
+| `RPBOT_TTS_BASE_URL` | `str` | `http://localhost:7860` | qwen3-tts Gradio server URL |
+| `RPBOT_TTS_MODEL_SIZE` | `str` | `1.7B` | TTS model size (0.6B, 1.5B, 1.7B) |
+| `RPBOT_COMFYUI_BASE_URL` | `str` | `http://localhost:8188` | ComfyUI server URL |
+| `RPBOT_COMFYUI_WORKFLOW` | `str` | `zimage-turbo` | Default workflow name |
+| `RPBOT_COMFYUI_WORKFLOW_DIR` | `str` | `~/rpbot/workflows` | Directory with workflow JSON files |
+| `RPBOT_IMAGEN_AUTO_ENHANCE` | `bool` | `true` | Auto-enhance prompts via LLM |
 
 You can set these in a `.env` file at the project root (`.env` is gitignored):
 

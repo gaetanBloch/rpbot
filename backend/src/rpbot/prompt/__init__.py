@@ -11,7 +11,7 @@ Public API::
     transformed = build_prompt(request, character_card, user_name="User")
 """
 
-from rpbot.models import ChatRequest
+from rpbot.models import ChatRequest, content_as_text
 from rpbot.prompt.assembler import PromptAssembler
 from rpbot.prompt.models import CharacterBook, CharacterCard, WorldInfoEntry
 from rpbot.prompt.worldinfo import WorldInfoScanner
@@ -60,7 +60,7 @@ def build_prompt(
 
     # Scan world info
     scanner = WorldInfoScanner(book)
-    message_texts = [msg.content for msg in request.messages]
+    message_texts = [content_as_text(msg.content) for msg in request.messages]
     before, after = scanner.scan(message_texts)
 
     # Assemble prompt

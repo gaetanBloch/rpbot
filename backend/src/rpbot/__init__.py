@@ -5,4 +5,4 @@ here is the single source of truth, referenced by both pyproject.toml (via hatch
 and the FastAPI app instance (displayed in OpenAPI docs).
 """
 
-__version__ = "0.1.0"
+__version__ = "0.3.2-dev"

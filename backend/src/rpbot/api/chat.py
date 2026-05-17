@@ -13,18 +13,14 @@ Both proxy requests to the local OpenAI-compatible LLM server via the
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
-from rpbot.models import ChatCompletionResponse, ChatRequest, ModelListResponse
+from rpbot.models import ChatCompletionResponse, ChatRequest, ModelListResponse, content_as_text
 from rpbot.prompt import build_prompt
-from rpbot.prompt.models import CharacterCard, WorldInfoEntry
-
-if TYPE_CHECKING:
-    from rpbot.lore import LoreStore
+from rpbot.prompt.models import CharacterCard
 
 logger = logging.getLogger("rpbot.api.chat")
 user_logger = logging.getLogger("rpbot.user")
@@ -37,67 +33,10 @@ def _get_llm_client(request: Request):
     return request.app.state.llm_client
 
 
-def _collect_extra_lore(
-    chat_request: ChatRequest,
-    lore_store: LoreStore | None,
-    settings=None,
-    character_card: CharacterCard | None = None,
-) -> list[WorldInfoEntry]:
-    """Collect world info entries from all lore scopes for the generic endpoint.
-
-    Scopes (in order, deduplicated):
-    1. Global lore (``RPBOT_GLOBAL_LORE`` setting)
-    2. Character-bound lore (if a card is provided)
-    3. Per-request lore (``lore_ids`` field)
-    """
-    if lore_store is None:
-        return []
-
-    seen: set[str] = set()
-    ordered_ids: list[str] = []
-
-    def _add(lore_id: str) -> None:
-        if lore_id and lore_id not in seen:
-            seen.add(lore_id)
-            ordered_ids.append(lore_id)
-
-    # 1. Global lore
-    if settings and settings.global_lore:
-        for lid in settings.global_lore.split(","):
-            _add(lid.strip())
-
-    # 2. Character-bound lore
-    if character_card is not None:
-        card_v2 = character_card.as_v2()
-        extensions = card_v2.extensions or {}
-        world = extensions.get("world")
-        if isinstance(world, str) and world:
-            _add(world)
-        extra_lore = extensions.get("extra_lore")
-        if isinstance(extra_lore, list):
-            for lid in extra_lore:
-                if isinstance(lid, str):
-                    _add(lid)
-
-    # 3. Per-request lore
-    if chat_request.lore_ids:
-        for lid in chat_request.lore_ids:
-            _add(lid)
-
-    entries: list[WorldInfoEntry] = []
-    for lore_id in ordered_ids:
-        try:
-            entries.extend(lore_store.get_world_info_entries(lore_id))
-        except KeyError:
-            logger.warning("Lorebook '%s' not found, skipping", lore_id)
-
-    return entries
-
-
 def _apply_prompt_pipeline(
     chat_request: ChatRequest,
     character_store=None,
-    lore_store: LoreStore | None = None,
+    lore_store=None,
     settings=None,
 ) -> ChatRequest:
     """Apply the character card prompt pipeline if a card is present.
@@ -147,15 +86,19 @@ def _apply_prompt_pipeline(
             chat_request.character_id or "(inline)",
             card_name,
         )
-        extra_entries = _collect_extra_lore(
-            chat_request, lore_store, settings=settings, character_card=card
+        extra_entries = (
+            lore_store.collect_extra_entries(chat_request, settings=settings, character_card=card)
+            if lore_store is not None
+            else []
         )
         if extra_entries:
             user_logger.info("Lore injected: %d entries", len(extra_entries))
+        default_sys = settings.default_system_prompt if settings else ""
         chat_request = build_prompt(
             chat_request,
             card,
             user_name=chat_request.user_name,
+            default_system_prompt=default_sys,
             extra_entries=extra_entries if extra_entries else None,
         )
     return chat_request
@@ -198,7 +141,11 @@ async def chat_completions(chat_request: ChatRequest, request: Request):
         len(chat_request.messages),
         chat_request.stream,
         next(
-            (m.content[:200] for m in reversed(chat_request.messages) if m.role == "user"),
+            (
+                content_as_text(m.content)[:200]
+                for m in reversed(chat_request.messages)
+                if m.role == "user"
+            ),
             None,
         ),
     )

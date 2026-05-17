@@ -22,7 +22,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
@@ -31,16 +31,20 @@ from rpbot.api.character_chat import router as character_chat_router
 from rpbot.api.characters import router as characters_router
 from rpbot.api.chat import router as chat_router
 from rpbot.api.health import router as health_router
+from rpbot.api.imagen import router as imagen_router
 from rpbot.api.lore import router as lore_router
 from rpbot.api.sessions import router as sessions_router
 from rpbot.api.systemprompts import router as systemprompts_router
+from rpbot.api.tts import router as tts_router
 from rpbot.characters import CharacterStore
 from rpbot.config import Settings
+from rpbot.imagen import ImageGenClient
 from rpbot.llm import LLMClient
 from rpbot.logging import setup_logging
 from rpbot.lore import LoreStore
 from rpbot.sessions import SessionManager
 from rpbot.systemprompts import SystemPromptStore
+from rpbot.tts import create_tts_provider
 
 logger = logging.getLogger("rpbot.app")
 
@@ -94,10 +98,22 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
         len(system_prompt_store._index),
     )
 
+    # TTS provider (qwen3-tts or kokoro)
+    tts_client = create_tts_provider(settings)
+    application.state.tts_client = tts_client
+    logger.info("TTS provider: %s", tts_client.provider_name)
+
+    # ImageGen client (ComfyUI)
+    imagen_client = ImageGenClient(settings)
+    application.state.imagen_client = imagen_client
+    logger.info("ImageGen client: %s", settings.comfyui_base_url)
+
     yield
     logger.info("RPBot shutting down")
     await session_manager.stop_cleanup_loop()
     await llm_client.close()
+    await tts_client.close()
+    await imagen_client.close()
 
 
 def create_app() -> FastAPI:
@@ -123,6 +139,16 @@ def create_app() -> FastAPI:
     application.include_router(lore_router)
     application.include_router(sessions_router)
     application.include_router(systemprompts_router)
+    application.include_router(tts_router)
+    application.include_router(imagen_router)
+
+    # Disable browser caching for UI assets (local-only project, avoids stale HTML/JS mismatches)
+    @application.middleware("http")
+    async def no_cache_ui(request: Request, call_next):
+        response: Response = await call_next(request)
+        if request.url.path.startswith("/ui"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     # Serve the vanilla web UI at /ui
     ui_dir = Path(__file__).resolve().parent.parent.parent.parent / "clients" / "web" / "vanilla"
